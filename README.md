@@ -6,6 +6,8 @@ AI:ON 2026 출품작 (팀 시빌비전 · CivilVision)
 외관조사망도·QGIS 지도·Excel 균열 목록·결과 보고서까지 자동으로 만듭니다.
 균열인지, 얼마나 위험한지의 최종 판단은 전문가가 합니다.
 
+**프로그램 소개서 (PDF, 14쪽):** [docs/CivilVision_Program_Introduction.pdf](docs/CivilVision_Program_Introduction.pdf)
+
 ## 흐름
 
 ```

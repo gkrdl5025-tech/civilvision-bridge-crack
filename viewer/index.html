@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>교량 균열 3D 뷰어</title>
+<style>
+  :root { --bg:#14171c; --panel:#1d2128; --line:#2c323c; --text:#e6e9ee; --muted:#9aa3b0; --crack:#ffd400; --review:#ff9a1f; --sel:#ff2d55; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Malgun Gothic", sans-serif; display:flex; height:100vh; overflow:hidden; }
+  #side { width:340px; min-width:260px; background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; }
+  #side header { padding:14px 16px; border-bottom:1px solid var(--line); }
+  h1 { font-size:16px; margin:0 0 4px; }
+  #sum { color:var(--muted); font-size:12px; }
+  #filters { display:flex; gap:6px; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--line); }
+  #filters button { background:transparent; color:var(--muted); border:1px solid var(--line); border-radius:14px; padding:3px 10px; cursor:pointer; font-size:12px; }
+  #filters button.on { color:var(--text); border-color:var(--muted); }
+  #filters .sep { flex-basis:100%; height:0; }
+  #list { overflow:auto; flex:1; }
+  .row { padding:8px 16px; border-bottom:1px solid var(--line); cursor:pointer; display:grid; grid-template-columns:1fr auto; gap:2px 8px; }
+  .row:hover { background:#252a33; }
+  .row.sel { background:#3a1f28; }
+  .row .id { font-weight:600; font-variant-numeric:tabular-nums; }
+  .row .meta { color:var(--muted); font-size:12px; grid-column:1/3; }
+  .dot { width:8px; height:8px; border-radius:50%; display:inline-block; margin-right:6px; }
+  #view { flex:1; position:relative; }
+  #info { position:absolute; right:16px; top:16px; background:rgba(29,33,40,.95); border:1px solid var(--line); border-radius:8px; padding:12px 14px; min-width:220px; display:none; }
+  #info b { font-size:15px; }
+  #info table { margin-top:6px; border-collapse:collapse; }
+  #info td { padding:2px 10px 2px 0; }
+  #info td:first-child { color:var(--muted); }
+  #hint { position:absolute; left:16px; bottom:12px; color:var(--muted); font-size:12px; }
+  #loading { position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); }
+  @media (max-width:700px) { body { flex-direction:column; } #side { width:100%; height:40vh; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<aside id="side">
+  <header><h1 id="title">교량 균열 3D 뷰어</h1><div id="sum"></div></header>
+  <div id="filters"></div>
+  <div id="list"></div>
+</aside>
+<main id="view">
+  <div id="loading">3D 모델 불러오는 중…</div>
+  <div id="info"></div>
+  <div id="hint">드래그: 회전 · 우클릭 드래그: 이동 · 휠: 확대 · 균열 클릭: 정보</div>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const FACE = { N:'북측면', NE:'북동측면', E:'동측면', SE:'남동측면', S:'남측면', SW:'남서측면', W:'서측면', NW:'북서측면', T:'상면', B:'하면' };
+const cfg = await (await fetch('config.json')).json();
+// config.cracks 에 결과가 여러 개면 ?v=<이름> 으로 전환 (첫 번째가 기본)
+const keys = Object.keys(cfg.cracks);
+const v = new URLSearchParams(location.search).get('v');
+const which = keys.includes(v) ? v : keys[0];
+const LABEL = { ft:'재학습 모델', base:'기존 모델' };
+const data = await (await fetch(cfg.cracks[which])).json();
+
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(devicePixelRatio);
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14171c);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+scene.add(new THREE.AmbientLight(0xffffff, 1.6));
+
+function resize() { const r = view.getBoundingClientRect(); renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+// 주요 균열 목록 (11/18): 결과 폴더의 <부재>_주요균열.json (critical.py - 판정 균열·0.5 m·사진 2장·추정 최대폭 0.3 mm 이상, 사람이 '아님'이라 한 것은 빠짐).
+// 전체 사진 결과는 균열이 7~8천 개라 다 그리면 교각이 온통 주황색이 되어 처음에는 주요 균열만 보여 준다. 목록이 없으면 예전처럼 전체
+let crit = null;
+try { crit = await (await fetch(`../${data.summary['부재코드']}_주요균열.json`)).json(); } catch { crit = null; }
+const MAIN = new Set(crit?.main || []), CAND = new Set(crit?.cand || []);
+
+// 균열 선
+const lines = [];
+const group = new THREE.Group(); scene.add(group);
+for (const c of data.cracks) {
+  const g = new THREE.BufferGeometry().setFromPoints(c.pts.map(p => new THREE.Vector3(...p)));
+  const color = c.status === '균열' ? 0xffd400 : 0xff9a1f;
+  const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color, depthTest:true }));
+  line.renderOrder = 10; line.userData = c; line.userData.baseColor = color;
+  group.add(line); lines.push(line);
+}
+
+// 메쉬
+// make_viewer_model.py 가 ODM 좌표(Z-up)를 그대로 저장함 -> 회전 없이 균열 선과 같은 좌표
+// 메쉬를 깊이에서 조금 뒤로 밀어(polygonOffset) 면 위의 균열 선은 보이고, 교각 뒤쪽 면의 균열은 가려지게 (11/18 - '뒤에 가린 균열' 버튼)
+const obj = (await new GLTFLoader().loadAsync(cfg.model)).scene;
+obj.traverse(o => { if (o.material) { o.material.side = THREE.DoubleSide; o.material.metalness = 0;
+  o.material.polygonOffset = true; o.material.polygonOffsetFactor = 2; o.material.polygonOffsetUnits = 4; } });
+scene.add(obj);
+document.getElementById('loading').remove();
+
+// 균열들이 있는 곳을 중심으로 카메라 배치 (주요 균열이 있으면 그것들)
+const focus = MAIN.size ? lines.filter(l => MAIN.has(l.userData.id)) : lines;
+const box = new THREE.Box3();
+if (focus.length) focus.forEach(l => box.expandByObject(l)); else box.setFromObject(obj);
+const center = box.getCenter(new THREE.Vector3()); const size = box.getSize(new THREE.Vector3()).length();
+controls.target.copy(center);
+camera.position.copy(center).add(new THREE.Vector3(size * .7, -size * .7, size * .4));
+controls.update();
+
+// 목록/필터
+const state = { status: MAIN.size ? 'main' : 'all', face:'all', sel:null, hide:'on' };
+const s = data.summary;
+document.getElementById('title').textContent = `${s['부재코드']} 균열 3D 뷰어`;
+document.getElementById('sum').innerHTML = `${LABEL[which] ? LABEL[which] + ' · ' : ''}통합 균열 ${s['3D 통합 균열 수']}개 · 총 ${s['총 균열 길이(m)']} m · 촬영거리 약 ${s['촬영거리(중앙값, m)']} m (근사값)`
+  + (MAIN.size ? ` · 주요 균열 ${MAIN.size}개 · 확인 후보 ${CAND.size}개` : '')
+  + keys.filter(k => k !== which).map(k => ` · <a style="color:var(--crack)" href="?v=${k}">${LABEL[k] || k} 결과 보기</a>`).join('');
+const faces = [...new Set(data.cracks.map(c => c.face))];
+const fbox = document.getElementById('filters');
+const mk = (label, key, val) => { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { state[key] = val; render(); }; b.dataset.key = key; b.dataset.val = val; fbox.appendChild(b); };
+const sep = () => { const d = document.createElement('div'); d.className = 'sep'; fbox.appendChild(d); };
+if (MAIN.size) { mk('주요 균열', 'status', 'main'); mk('확인 후보', 'status', 'cand'); }
+mk('전체', 'status', 'all'); mk('균열', 'status', '균열'); mk('검토필요', 'status', '검토필요');
+sep(); mk('모든 면', 'face', 'all'); faces.forEach(f => mk(FACE[f] || f, 'face', f));
+sep(); mk('뒤에 가린 균열 숨김', 'hide', 'on'); mk('모두 겹쳐 보기', 'hide', 'off');
+
+function visible(c) {
+  const st = state.status === 'main' ? MAIN.has(c.id) : state.status === 'cand' ? CAND.has(c.id)
+    : (state.status === 'all' || c.status === state.status);
+  return st && (state.face === 'all' || c.face === state.face);
+}
+function render() {
+  fbox.querySelectorAll('button').forEach(b => b.classList.toggle('on', state[b.dataset.key] === b.dataset.val));
+  for (const l of lines) l.material.depthTest = state.hide === 'on';
+  const list = document.getElementById('list'); list.innerHTML = '';
+  for (const l of lines) {
+    const c = l.userData; l.visible = visible(c);
+    l.material.color.setHex(state.sel === c.id ? 0xff2d55 : c.baseColor);
+    if (!l.visible) continue;
+    const r = document.createElement('div'); r.className = 'row' + (state.sel === c.id ? ' sel' : '');
+    r.innerHTML = `<span class="id"><span class="dot" style="background:${c.status === '균열' ? 'var(--crack)' : 'var(--review)'}"></span>${c.id}</span><span>${c.length_m.toFixed(2)} m</span>
+      <span class="meta">${FACE[c.face] || c.face} · ${wlabel(c)} ${wval(c).toFixed(2)} mm · 사진 ${c.photos}장${c.status === '균열' ? '' : ' · 검토필요'}</span>`;
+    r.onclick = () => select(c.id, true);
+    list.appendChild(r);
+  }
+}
+// 폭: 밝기 기반 추정 최대폭(11/10~ 결과)이 있으면 그것, 없으면 픽셀 폭
+const wval = c => c.width_est_max_mm != null ? c.width_est_max_mm : c.width_max_mm;
+const wlabel = c => c.width_est_max_mm != null ? '추정 최대폭' : '최대폭';
+function select(id, fly) {
+  state.sel = id; render();
+  const l = lines.find(l => l.userData.id === id); if (!l) return;
+  const c = l.userData;
+  const info = document.getElementById('info'); info.style.display = 'block';
+  // 사진별로 잰 추정 최대폭 (11/10~ 결과의 member_widths: [그 사진 1픽셀 mm, 추정 폭, 추정 최대폭, 픽셀 최대폭]) - 위 값은 이들의 중앙값
+  const mw = (c.member_widths || []).filter(m => m[2] != null).sort((a, b) => a[0] - b[0]);
+  const mwRow = mw.length > 1 ? `<tr><td>사진별 추정 최대폭<br><span style="opacity:.6">(중앙값을 씀)</span></td><td>${mw.slice(0, 6).map(m =>
+      `${m[2].toFixed(2)} mm <span style="opacity:.6">(1픽셀 ${m[0].toFixed(2)} mm)</span>`).join('<br>')}${mw.length > 6 ? `<br>외 ${mw.length - 6}장` : ''}</td></tr>` : '';
+  info.innerHTML = `<b>${c.id}</b><table>
+    <tr><td>판정</td><td>${c.status}</td></tr><tr><td>면</td><td>${FACE[c.face] || c.face}</td></tr>
+    <tr><td>길이</td><td>${c.length_m.toFixed(2)} m</td></tr><tr><td>${wlabel(c)}</td><td>${wval(c).toFixed(2)} mm</td></tr>
+    <tr><td>검출 사진</td><td>${c.photos}장</td></tr>${mwRow}</table>`
+    + (cfg.photos ? `<a href="${cfg.photos}/${c.id}.jpg" target="_blank"><img src="${cfg.photos}/${c.id}.jpg" onerror="this.remove()"
+        style="display:block;width:340px;max-width:60vw;margin-top:8px;border-radius:4px"></a>` : '');
+  if (fly) {
+    const b = new THREE.Box3().setFromObject(l); const ctr = b.getCenter(new THREE.Vector3());
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    controls.target.copy(ctr); camera.position.copy(ctr).add(dir.multiplyScalar(Math.max(b.getSize(new THREE.Vector3()).length() * 2.5, 2)));
+    controls.update();
+  }
+}
+render();
+
+// 클릭 선택
+const ray = new THREE.Raycaster(); ray.params.Line.threshold = 0.05;
+renderer.domElement.addEventListener('click', e => {
+  const r = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
+  const hit = ray.intersectObjects(lines.filter(l => l.visible))[0];
+  if (hit) select(hit.object.userData.id, false);
+});
+
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>

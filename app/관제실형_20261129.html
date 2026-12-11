@@ -1,0 +1,878 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CivilVision 관제실</title>
+<link rel="icon" href="/assets/CivilVision_symbol_yellow.svg">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<!--
+  관리 화면 /v4 '관제실형' (2026-11-29). 사용자: "대학생이 만든 것 같다 → 공상과학 느낌의 전문 프로그램".
+  원칙: 어두운 바탕 · 카드 대신 1px 선 · 3D 가 가운데 주인공 · 노랑은 주요 균열/경고에만 · 숫자는 고정폭 ·
+  계측 표기(축척 막대·방위·좌표)는 장식이 아니라 실제 값 · 네온·육각형·글리치 없음.
+  기능은 같은 서버 API(/api/state, /api/cracks, /api/open, /api/stop, /api/runs, /r/, /thumb/)를 읽고,
+  새 분석·검수 시작·단계 다시 실행은 기본 화면(/)으로 보낸다.
+-->
+<style>
+:root{
+  --bg:#07090C; --p0:#0B0E12; --p1:#0F1318; --p2:#141920;
+  --ln:#1C232B; --ln2:#29313B; --ln3:#3A444F;
+  --tx:#E7EBEF; --tx2:#A9B2BC; --dim:#76808B; --faint:#4C5560;
+  --sig:#F5B800; --sig2:rgba(245,184,0,.14); --cand:#FF8A3D; --ok:#3DDC97; --bad:#FF5A4E;
+  --mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
+  --sans:'Pretendard',-apple-system,'Malgun Gothic',sans-serif;
+  --top:44px; --left:264px; --right:372px; --pipe:58px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--tx);font-family:var(--sans);font-size:13px;overflow:hidden;
+  -webkit-font-smoothing:antialiased;font-feature-settings:'tnum'}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+.mono{font-family:var(--mono);font-feature-settings:'zero'}
+.cap{font-family:var(--sans);font-size:11px;font-weight:500;letter-spacing:.01em;color:var(--dim)}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* ───────── layout */
+#app{display:grid;height:100vh;grid-template-rows:var(--top) 1fr;grid-template-columns:var(--left) 1fr var(--right)}
+#bar{grid-column:1/-1;display:flex;align-items:center;border-bottom:1px solid var(--ln);background:var(--p0)}
+#rail{border-right:1px solid var(--ln);background:var(--p0);display:flex;flex-direction:column;min-height:0}
+#stage{position:relative;min-width:0;min-height:0;display:grid;grid-template-rows:1fr var(--pipe)}
+#insp{border-left:1px solid var(--ln);background:var(--p0);display:flex;flex-direction:column;min-height:0}
+body.full #stage,body.full #insp{display:none}
+#page{display:none;grid-column:2/-1;min-height:0;overflow:auto}
+body.full #page{display:block}
+
+/* ───────── top bar */
+.brand{display:flex;align-items:center;gap:10px;width:var(--left);padding:0 16px;height:100%;border-right:1px solid var(--ln)}
+.brand img{width:18px;height:18px}
+.brand b{font-family:var(--sans);font-weight:700;font-size:14px;letter-spacing:-.01em}
+.brand span{font-family:var(--sans);font-size:10.5px;letter-spacing:.02em;color:var(--dim);margin-top:1px}
+.tabs{display:flex;height:100%}
+.tabs button{height:100%;padding:0 18px;font-size:12.5px;color:var(--tx2);border-right:1px solid var(--ln);position:relative;display:flex;align-items:center;gap:8px}
+.tabs button .k{font-family:var(--mono);font-size:9.5px;color:var(--faint)}
+.tabs button.on{color:var(--tx);background:var(--p1)}
+.tabs button.on::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--tx)}
+.tabs button:hover{color:var(--tx)}
+.bar-r{margin-left:auto;display:flex;align-items:center;height:100%}
+.bar-r>*{height:100%;display:flex;align-items:center;gap:8px;padding:0 14px;border-left:1px solid var(--ln);font-size:11.5px;color:var(--tx2)}
+.bar-r select{background:transparent;color:var(--tx);border:0;font:inherit;font-size:11.5px;outline:none;cursor:pointer}
+.bar-r select option{background:var(--p1)}
+.led{width:6px;height:6px;border-radius:50%;background:var(--faint);flex:none}
+.led.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(61,220,151,.12)}
+.led.run{background:var(--sig);animation:blink 1.2s steps(2) infinite}
+.led.bad{background:var(--bad)}
+@keyframes blink{50%{opacity:.25}}
+.btn-new{color:var(--tx)!important;font-weight:600}
+.btn-new:hover,.btn-home:hover{background:var(--p1);color:var(--tx)!important}
+a.brand:hover b{color:var(--sig)}
+
+/* ───────── rail */
+.sec{padding:14px 16px 10px;display:flex;justify-content:space-between;align-items:baseline}
+.sec .t{font-size:12px;color:var(--tx2);font-weight:600}
+.els{overflow:auto;flex:1;min-height:0}
+.el{display:grid;grid-template-columns:10px 1fr auto;gap:2px 10px;align-items:center;padding:11px 16px;border-top:1px solid var(--ln);cursor:pointer;position:relative}
+.el:last-child{border-bottom:1px solid var(--ln)}
+.el:hover{background:var(--p1)}
+.el.on{background:var(--p2)}
+.el.on::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--tx)}
+.el .code{font-family:var(--mono);font-size:12.5px;font-weight:500;letter-spacing:.02em}
+.el .nm{grid-column:2;font-size:11.5px;color:var(--dim)}
+.el .crit{font-family:var(--mono);font-size:15px;font-weight:700;color:var(--sig);text-align:right}
+.el .crit.zero{color:var(--faint);font-weight:500;font-size:12px}
+.el .st{grid-column:3;font-family:var(--mono);font-size:10px;color:var(--dim);text-align:right}
+.ticks{grid-column:2/4;display:flex;gap:2px;margin-top:7px}
+.ticks i{flex:1;height:2px;background:var(--ln2)}
+.ticks i.d{background:var(--tx2)} .ticks i.r{background:var(--sig);animation:blink 1.2s steps(2) infinite}
+.tot{padding:14px 16px;border-top:1px solid var(--ln);display:grid;grid-template-columns:1fr 1fr;gap:12px 10px}
+.tot .v{font-family:var(--mono);font-size:15px;font-weight:500}
+.tot .l{font-size:10.5px;color:var(--dim);margin-top:2px}
+.model{padding:14px 16px;border-top:1px solid var(--ln);background:var(--p1)}
+.model .nm{font-size:12px;margin:6px 0 10px;color:var(--tx)}
+.model .row{display:flex;gap:18px}
+.model .row div{display:flex;flex-direction:column}
+.model .row b{font-family:var(--mono);font-size:17px;font-weight:500}
+.model .row span{font-size:10.5px;color:var(--dim)}
+/* 정확도를 쉬운 말로 (11/30 재현율·오탐률이 왜 따로인지 처음 보는 이가 이해하기 어렵다는 피드백): 실수 두 가지를 따로, 100개 중 몇 개로 */
+.model .pl{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:9px;font-size:10.5px;color:var(--tx2)}
+.model .pl b{font-family:var(--mono);font-size:15px;font-weight:500;color:var(--tx);white-space:nowrap}
+.model .pl b small{font-family:var(--sans);font-size:10.5px;font-weight:400;color:var(--dim);margin-left:3px}
+.split{display:flex;height:3px;margin-top:5px;background:var(--ln2)}
+.split i{display:block;height:100%} .split .hit{background:var(--tx)} .split .fa{background:var(--cand)}
+.model .ft{display:flex;justify-content:space-between;gap:8px;margin-top:9px;font-size:10.5px;color:var(--dim)}
+.model .ft a{color:var(--tx2);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.model .ft a:hover{color:var(--tx)}
+.rail-foot{padding:10px 16px;border-top:1px solid var(--ln);font-size:11px;color:var(--dim);display:flex;justify-content:space-between}
+.rail-foot a:hover{color:var(--tx)}
+
+/* ───────── viewport + HUD */
+#vp{position:relative;overflow:hidden;background:radial-gradient(120% 90% at 50% 40%,#0D1116 0%,#07090C 70%)}
+#vp canvas{display:block;outline:none}
+.hud{position:absolute;pointer-events:none;font-family:var(--mono);font-size:10.5px;color:var(--tx2);text-shadow:0 1px 2px rgba(0,0,0,.9),0 0 8px rgba(0,0,0,.6)}
+.hud .k{color:var(--faint);font-family:var(--sans);font-size:10.5px;margin-right:3px}
+.corner{position:absolute;width:14px;height:14px;border-color:var(--ln3);border-style:solid;pointer-events:none}
+.c1{left:12px;top:12px;border-width:1px 0 0 1px}.c2{right:12px;top:12px;border-width:1px 1px 0 0}
+.c3{left:12px;bottom:12px;border-width:0 0 1px 1px}.c4{right:12px;bottom:12px;border-width:0 1px 1px 0}
+#hud-tl{left:28px;top:24px;line-height:1.7}
+#hud-tl .ttl{font-family:var(--sans);font-size:20px;font-weight:700;color:var(--tx);letter-spacing:-.01em;margin-bottom:2px}
+#hud-tl .ttl .mono{font-weight:500;font-size:13px;color:var(--dim);margin-left:10px;letter-spacing:.02em}
+#hud-tr{right:24px;top:22px;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+#compass{width:64px;height:64px}
+.views{pointer-events:auto;display:flex;border:1px solid var(--ln2);background:rgba(11,14,18,.82);backdrop-filter:blur(6px)}
+.views button{padding:5px 10px;font-family:var(--sans);font-size:11px;color:var(--tx2)}
+.views button+button{border-left:1px solid var(--ln2)}
+.views button:hover,.views button.on{color:var(--tx);background:var(--p2)}
+#hud-bl{left:28px;bottom:24px}
+#scalebar{display:flex;flex-direction:column;gap:5px}
+#scalebar .bar{height:6px;border:1px solid var(--tx2);border-top:0;width:100px}
+#hud-br{right:28px;bottom:22px;text-align:right;line-height:1.75}
+#filters{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);display:flex;border:1px solid var(--ln2);background:rgba(11,14,18,.86);backdrop-filter:blur(8px)}
+#filters button{padding:7px 14px;font-size:12px;color:var(--tx2);display:flex;align-items:center;gap:8px}
+#filters button+button{border-left:1px solid var(--ln2)}
+#filters button.on{color:var(--tx);background:var(--p2)}
+#filters button .num{font-size:11px;color:var(--dim)}
+#filters button.on .num{color:var(--tx2)}
+#filters .sw{width:10px;height:2px}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;pointer-events:none;text-align:center}
+#msg .big{font-size:18px;font-weight:600;color:var(--tx)}
+#msg .sm{font-size:12.5px;color:var(--dim);max-width:420px;line-height:1.6}
+#msg .prog{width:240px;height:2px;background:var(--ln2);position:relative;overflow:hidden}
+#msg .prog i{position:absolute;left:0;top:0;bottom:0;background:var(--tx)}
+#cross{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;pointer-events:none;opacity:.35}
+#cross::before,#cross::after{content:'';position:absolute;background:var(--tx2)}
+#cross::before{left:8.5px;top:0;bottom:0;width:1px}#cross::after{top:8.5px;left:0;right:0;height:1px}
+.scan{position:absolute;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,rgba(231,235,239,.5),transparent);top:-2px;pointer-events:none;opacity:0}
+.scan.go{animation:scan 1.1s cubic-bezier(.3,.6,.2,1) 1}
+@keyframes scan{0%{top:0;opacity:.9}100%{top:100%;opacity:0}}
+
+/* ───────── pipeline strip */
+#pipe{border-top:1px solid var(--ln);background:var(--p0);display:grid;grid-template-columns:104px repeat(10,1fr);align-items:stretch}
+#pipe .lbl{display:flex;flex-direction:column;justify-content:center;padding:0 16px;border-right:1px solid var(--ln)}
+#pipe .lbl b{font-family:var(--mono);font-size:15px;font-weight:500}
+.stg{display:flex;flex-direction:column;justify-content:center;gap:7px;padding:0 8px;border-right:1px solid var(--ln);min-width:0}
+.stg:last-child{border-right:0}
+.stg i{height:2px;background:var(--ln2)}
+.stg span{font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stg em{font-style:normal;font-family:var(--mono);font-size:9.5px;color:var(--faint);margin-right:6px}
+.stg.d i{background:var(--tx2)} .stg.d span{color:var(--tx2)}
+.stg.r i{background:var(--sig);animation:blink 1.2s steps(2) infinite} .stg.r span{color:var(--sig)}
+
+/* ───────── inspector */
+.ih{padding:18px 20px 16px;border-bottom:1px solid var(--ln)}
+.ih .code{font-family:var(--mono);font-size:22px;font-weight:700;letter-spacing:.01em}
+.ih .sub{font-size:12px;color:var(--dim);margin-top:4px}
+.grade{margin-top:12px;display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--tx2)}
+.grade b{font-family:var(--mono);font-size:13px;border:1px solid var(--ln3);padding:2px 8px;color:var(--tx)}
+.kpi{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--ln)}
+.kpi>div{padding:14px 20px 15px}
+.kpi>div:nth-child(odd){border-right:1px solid var(--ln)}
+.kpi>div:nth-child(-n+2){border-bottom:1px solid var(--ln)}
+.kpi .v{font-family:var(--mono);font-size:26px;font-weight:500;line-height:1.1;margin-top:8px;letter-spacing:-.02em}
+.kpi .v small{font-size:12px;color:var(--dim);margin-left:4px;font-weight:400}
+.kpi .v.sig{color:var(--sig);font-weight:700}
+.kpi .n{font-size:11px;color:var(--dim);margin-top:4px}
+.iscroll{flex:1;overflow:auto;min-height:0}
+.blk{border-bottom:1px solid var(--ln)}
+.blk .sec{padding:14px 20px 8px}
+.facts{padding:0 20px 14px;display:grid;grid-template-columns:76px 1fr;gap:7px 12px;font-size:11.5px}
+.facts dt{color:var(--dim)} .facts dd{color:var(--tx2);line-height:1.45}
+.cl{display:grid;grid-template-columns:24px 1fr 62px 56px;align-items:center;gap:8px;padding:8px 20px;cursor:pointer;font-size:12px;border-top:1px solid var(--ln)}
+.cl:hover{background:var(--p1)}
+.cl.on{background:var(--sig2)}
+.cl .i{font-family:var(--mono);font-size:10px;color:var(--faint)}
+.cl .id{font-family:var(--mono);font-size:11.5px;letter-spacing:.02em}
+.cl .id small{display:block;font-family:var(--sans);font-size:10.5px;color:var(--dim);letter-spacing:0;margin-top:1px}
+.cl .m{font-family:var(--mono);text-align:right;font-size:12px}
+.cl .w{font-family:var(--mono);text-align:right;font-size:11px;color:var(--tx2)}
+.tag{display:inline-block;font-family:var(--mono);font-size:9px;letter-spacing:.08em;padding:1px 4px;border:1px solid var(--ln3);color:var(--tx2);margin-left:5px;vertical-align:1px}
+.tag.ok{border-color:rgba(61,220,151,.45);color:var(--ok)}
+.sel{padding:16px 20px;border-bottom:1px solid var(--ln);background:var(--p1)}
+.sel .top{display:flex;justify-content:space-between;align-items:baseline}
+.sel .id{font-family:var(--mono);font-size:14px;font-weight:700}
+.sel button.x{font-family:var(--mono);font-size:10px;color:var(--dim)}
+.sel img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;margin:12px 0;border:1px solid var(--ln2);background:var(--p2)}
+.sel .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--ln);border:1px solid var(--ln)}
+.sel .grid div{background:var(--p1);padding:8px 10px}
+.sel .grid b{display:block;font-family:var(--mono);font-size:15px;font-weight:500;margin-top:3px}
+.sel .xyz{font-family:var(--mono);font-size:10.5px;color:var(--dim);margin-top:10px}
+.exp{border-top:1px solid var(--ln);display:grid;grid-template-columns:1fr 1fr 1fr}
+.exp button{padding:11px 6px;font-size:11.5px;color:var(--tx2);border-right:1px solid var(--ln);border-bottom:1px solid var(--ln);text-align:center}
+.exp button:nth-child(3n){border-right:0}
+.exp button:hover{background:var(--p1);color:var(--tx)}
+.exp button .mono{display:block;font-size:9px;color:var(--faint);letter-spacing:.06em;margin-bottom:3px}
+.empty{padding:22px 20px;color:var(--dim);font-size:12px;line-height:1.6}
+
+/* ───────── full pages */
+.pg{padding:36px 44px 60px;max-width:1240px}
+.pg h1{font-size:26px;font-weight:700;letter-spacing:-.02em}
+.pg .lead{color:var(--dim);margin-top:6px;font-size:13px}
+.pg .row4{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--ln);margin-top:28px}
+.pg .row4>div{padding:18px 20px;border-right:1px solid var(--ln)}
+.pg .row4>div:last-child{border-right:0}
+.pg .row4 .v{font-family:var(--mono);font-size:34px;font-weight:500;margin-top:10px;letter-spacing:-.02em}
+.pg .row4 .v small{font-size:14px;color:var(--dim)}
+.pg .row4 .n{font-size:11.5px;color:var(--dim);margin-top:6px}
+.pg h2{font-size:14px;font-weight:600;margin:34px 0 10px;display:flex;justify-content:space-between;align-items:baseline}
+.tbl{border:1px solid var(--ln)}
+.tr{display:grid;align-items:center;gap:14px;padding:11px 18px;border-top:1px solid var(--ln);font-size:12.5px}
+.tr:first-child{border-top:0}
+.tr.h{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--faint);text-transform:uppercase;background:var(--p0)}
+.two{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--ln);margin-top:28px}
+.two>div{padding:20px 22px;border-right:1px solid var(--ln)}
+.two>div:last-child{border-right:0}
+.two .q{font-size:12px;color:var(--dim)}
+.two .a{font-size:19px;font-weight:600;letter-spacing:-.02em;margin-top:10px;line-height:1.4}
+.two .a b{font-family:var(--mono);font-weight:500;font-size:34px;letter-spacing:-.02em;margin:0 2px}
+.two .split{height:10px;margin-top:16px}
+.two .sl{display:flex;justify-content:space-between;font-size:11.5px;color:var(--tx2);margin-top:7px}
+.two .sl span:last-child{color:var(--dim)}
+.two .n{font-size:11.5px;color:var(--dim);margin-top:12px;line-height:1.65}
+.why{border:1px solid var(--ln);border-top:0;padding:16px 22px;font-size:12.5px;color:var(--tx2);line-height:1.8;background:var(--p0)}
+.why b{color:var(--tx);font-weight:600}
+.meter{height:2px;background:var(--ln2);position:relative}
+.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--tx2)}
+.meter i.full{background:var(--ok)}
+.job-tail{grid-column:1/-1;font-family:var(--mono);font-size:10.5px;color:var(--dim);white-space:pre-wrap;word-break:break-all;max-height:0;overflow:hidden;transition:max-height .2s}
+.tr.open .job-tail{max-height:240px;overflow:auto;margin-top:6px}
+.lnk{color:var(--tx2);border-bottom:1px solid var(--ln3)} .lnk:hover{color:var(--tx)}
+.stopb{font-family:var(--sans);font-size:11px;border:1px solid var(--bad);color:var(--bad);padding:3px 8px}
+#toast{position:fixed;left:50%;bottom:76px;transform:translate(-50%,12px);background:var(--p2);border:1px solid var(--ln3);padding:9px 16px;font-size:12px;opacity:0;transition:.2s;pointer-events:none;z-index:9}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+#off{position:fixed;top:var(--top);left:0;right:0;background:var(--bad);color:#fff;font-size:12px;padding:6px 16px;display:none;z-index:8}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--ln2)}::-webkit-scrollbar-track{background:transparent}
+@media (max-width:1280px){:root{--left:220px;--right:320px}.brand span{display:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="bar">
+    <a class="brand" href="/" title="전체 결과 (흰 화면)로 돌아가기"><img src="/assets/CivilVision_symbol_yellow.svg" alt=""><div><b>CivilVision</b><br><span>3D 분석</span></div></a>
+    <nav class="tabs" id="tabs">
+      <button data-p="console" class="on"><span class="k">01</span>관제</button>
+      <button data-p="learn"><span class="k">02</span>정확도</button>
+      <button data-p="jobs"><span class="k">03</span>작업 <span class="num" id="jobn" style="font-size:10.5px;color:var(--dim)"></span></button>
+    </nav>
+    <div class="bar-r">
+      <a class="btn-home" href="/" title="흰 첫 화면 (요약·부재·보고서)">← 전체 결과</a>
+      <a class="btn-new" href="/#page=new">+ 새 분석</a>
+      <div><span class="cap" style="letter-spacing:.1em">결과</span><select id="runs" aria-label="결과 폴더"></select></div>
+      <div id="live"><span class="led" id="led"></span><span class="mono" id="clock">--:--:--</span></div>
+    </div>
+  </header>
+
+  <aside id="rail">
+    <div class="sec"><span class="t">후천교 <span class="mono" style="color:var(--dim);font-weight:400">HC</span></span><span class="cap">부재</span></div>
+    <div class="els" id="els"></div>
+    <div class="tot" id="tot"></div>
+    <div class="model" id="model"></div>
+    <div class="rail-foot"><a href="/">전체 결과</a><a href="/classic">예전 기본 화면</a><a href="/old">이전 화면</a></div>
+  </aside>
+
+  <section id="stage">
+    <div id="vp">
+      <div class="corner c1"></div><div class="corner c2"></div><div class="corner c3"></div><div class="corner c4"></div>
+      <div id="cross"></div>
+      <div class="scan" id="scan"></div>
+      <div class="hud" id="hud-tl"></div>
+      <div id="filters"></div>
+      <div class="hud" id="hud-tr">
+        <svg id="compass" viewBox="0 0 64 64"></svg>
+        <div class="views" id="views">
+          <button data-v="iso">입체</button><button data-v="top">위에서</button><button data-v="tex" id="texb">사진 질감</button>
+        </div>
+      </div>
+      <div class="hud" id="hud-bl"><div id="scalebar"></div></div>
+      <div class="hud" id="hud-br"></div>
+      <div id="msg"></div>
+    </div>
+    <div id="pipe"></div>
+  </section>
+
+  <aside id="insp"></aside>
+  <section id="page"></section>
+</div>
+<div id="off">서버와 연결이 끊겼습니다 · 관리 화면(균열분석_관리화면.bat)이 켜져 있는지 확인하세요</div>
+<div id="toast" role="status"></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+
+/* ═════════════ 공통 */
+const STAGE = { scan:'사진 정보', gps:'GPS 보정', odm:'3D 모델', detect:'균열 탐지', project:'3D 투영·번호', photos:'균열 사진', depth:'균열 깊이', viewer:'3D 뷰어', qgis:'QGIS', report:'보고서' };
+const STAGES = Object.keys(STAGE);
+const SHORT = { scan:'스캔', gps:'GPS', odm:'3D 모델', detect:'탐지', project:'3D 투영', photos:'균열 사진', depth:'깊이', viewer:'뷰어', qgis:'QGIS', report:'보고서' };  // 아래 단계 띠용 (전체 이름은 title)
+const FACE = { N:'북측면', NE:'북동측면', E:'동측면', SE:'남동측면', S:'남측면', SW:'남서측면', W:'서측면', NW:'북서측면', T:'상면', B:'하면' };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const n0 = v => v == null ? '' : Number(v).toLocaleString('ko-KR');
+const two = x => String(x).padStart(2, '0');
+const hm = s => { if (!s) return ''; const d = new Date(s * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+const dur = (a, b) => { if (!a) return ''; const m = Math.round(((b || Date.now() / 1000) - a) / 60); return m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2400); }
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) });
+  const j = await r.json(); if (j.error) { toast(j.error); throw new Error(j.error); } return j;
+}
+// 부재 이름: 코드 규칙 (P 교각 · S 경간 · A 교대 · G 거더 / SB 하행 · NB 상행 · BR 교량부)
+function elName(code) {
+  const p = code.split('-'); const m = (p[1] || '').match(/^([PSAG])(\d+)$/);
+  const kind = m ? ({ P:'교각', S:'경간', A:'교대', G:'거더' })[m[1]] : '';
+  const dir = ({ SB:'하행', NB:'상행', BR:'교량부' })[p[2]] || p[2] || '';
+  return [m ? `${m[1]}${m[2]} ${kind}` : p[1], dir].filter(Boolean).join(' · ');
+}
+function elOrder(a, b) {
+  const k = c => { const p = c.split('-'); const m = (p[1] || '').match(/^([A-Z])(\d+)$/) || [0, 'Z', 99];
+    return [p[0], m[1], +m[2], ({ SB:0, NB:1, BR:2 })[p[2]] ?? 9]; };
+  const x = k(a.elem), y = k(b.elem);
+  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+  return 0;
+}
+
+/* ═════════════ 상태 */
+let S = null, sel = null, page = 'console', online = true;
+const CRIT = {}, LIST = {};   // 부재별 주요균열.json, /api/cracks 목록
+const running = () => (S?.jobs || []).filter(j => j.status === 'running' || j.status === 'queued');
+function liveStages(elem) { for (const j of running()) for (const p of (j.progress || [])) if (p.elem === elem && !p.done) return p.stages; return null; }
+function stState(e, s) { const l = liveStages(e.elem); return (l?.[s] === 'running' || e.live === s) ? 'r' : (e.stages?.[s] || l?.[s] === 'done') ? 'd' : ''; }
+const doneN = e => STAGES.filter(s => stState(e, s) === 'd').length;
+const isLive = e => STAGES.some(s => stState(e, s) === 'r');
+
+async function loadCrit(e) {
+  if (CRIT[e.elem] !== undefined || !e.files?.crit_xlsx) { if (CRIT[e.elem] === undefined) CRIT[e.elem] = null; return; }
+  try { CRIT[e.elem] = await (await fetch(`/r/${e.elem}/${e.elem}_주요균열.json`)).json(); } catch { CRIT[e.elem] = null; }
+}
+const critN = e => CRIT[e.elem]?.main?.length ?? null;
+// 전문가 '균열' 판정: 서버 /api/cracks 는 human 을 'yes'/'no' 로 줌 (12/9 고침 - 예전에는 '균열'과만 비교해 전문가 확인 표시가 한 번도 안 떴음,
+// 시연영상 담당이 찾음). 흰 화면(통합형)은 처음부터 'yes' 로 비교
+const expYes = h => h === 'yes' || h === '균열';
+const wid = c => c.width_est_max_mm ?? c.width_max_mm ?? 0;   // 보고용 최대폭 (crack_width.best_width 와 같음)
+// 주요 균열 기준 한 줄 (결과에 저장된 기준을 읽음. 12/1 부터 폭이 기준 - 길이 조건 0 이면 길이는 적지 않음)
+const ruleText = r => {
+  if (!r) return '폭 0.2 mm 이상 · 사진 2장 이상';
+  const p = [`폭 ${r.min_width_mm} mm 이상`];
+  if (r.min_length_m > 0) p.push(`${r.min_length_m} m 이상`);
+  p.push(`사진 ${r.min_photos}장 이상`);
+  return p.join(' · ');
+};
+
+async function refresh() {
+  try {
+    const s = await (await fetch('/api/state')).json();
+    online = true; $('off').style.display = 'none';
+    const first = !S; S = s;
+    S.elements.sort(elOrder);
+    await Promise.all(S.elements.map(loadCrit));
+    if (first) {
+      const want = new URLSearchParams(location.hash.slice(1)).get('el');
+      sel = S.elements.find(e => e.elem === want)?.elem || S.elements.find(e => e.viewer)?.elem || S.elements[0]?.elem;
+    }
+    drawBar(); drawRail(); drawPipe();
+    if (page === 'console') { if (first || insKey !== keyOf()) drawInsp(); if (first) openElement(sel); }
+    else drawPage();
+  } catch (err) {
+    online = false; $('off').style.display = 'block'; $('led').className = 'led bad';
+  }
+}
+let insKey = '';
+const keyOf = () => { const e = cur(); return e ? [e.elem, e.mtime, critN(e), doneN(e)].join('|') : ''; };
+const cur = () => S?.elements.find(e => e.elem === sel);
+
+/* ═════════════ 위 막대 */
+function drawBar() {
+  const r = running();
+  $('led').className = 'led ' + (r.length ? 'run' : 'ok');
+  $('jobn').textContent = r.length ? `· ${r.length}` : '';
+  const rs = $('runs');
+  const opts = (S.runs_roots || []).map(x => `<option value="${x.key}" ${x.key === S.runs ? 'selected' : ''}>${esc(x.label)} (${x.n})</option>`).join('');
+  if (rs.dataset.k !== opts) { rs.innerHTML = opts; rs.dataset.k = opts; }
+}
+$('runs').onchange = async ev => {
+  await api('/api/runs', { runs:ev.target.value });
+  for (const k in CRIT) delete CRIT[k]; for (const k in LIST) delete LIST[k];
+  S = null; disposeModel(); await refresh(); toast('결과 폴더를 바꿨습니다');
+};
+setInterval(() => { const d = new Date(); $('clock').textContent = `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; }, 1000);
+$('tabs').onclick = ev => { const b = ev.target.closest('button'); if (b) go(b.dataset.p); };
+function go(p) {
+  page = p; document.body.classList.toggle('full', p !== 'console');
+  [...$('tabs').children].forEach(b => b.classList.toggle('on', b.dataset.p === p));
+  if (p === 'console') { drawInsp(); resize(); } else drawPage();
+}
+
+/* ═════════════ 왼쪽: 부재 목록 */
+function drawRail() {
+  $('els').innerHTML = S.elements.map(e => {
+    const dn = doneN(e), live = isLive(e), c = critN(e);
+    const st = live ? '진행 중' : dn === 10 ? '완료' : `${dn}/10`;
+    return `<div class="el ${e.elem === sel ? 'on' : ''}" data-el="${e.elem}">
+      <span class="led ${live ? 'run' : dn === 10 ? 'ok' : ''}"></span>
+      <span class="code">${esc(e.elem)}</span>
+      <span class="crit ${c ? '' : 'zero'}" title="주요 균열">${c ?? '대기'}</span>
+      <span class="nm">${esc(elName(e.elem))} · 사진 ${n0(e.n_photos)}</span><span class="st">${st}</span>
+      <div class="ticks">${STAGES.map(s => `<i class="${stState(e, s)}"></i>`).join('')}</div></div>`;
+  }).join('');
+  const T = S.elements.reduce((a, e) => ({ ph:a.ph + (e.n_photos || 0), c3:a.c3 + (e.total || 0), crit:a.crit + (critN(e) || 0), len:a.len + (e.length_m || 0) }), { ph:0, c3:0, crit:0, len:0 });
+  const done = S.elements.filter(e => e.total != null).length;
+  $('tot').innerHTML = `<div><div class="v">${n0(T.ph)}</div><div class="l">드론 사진</div></div>
+    <div><div class="v" style="color:var(--sig)">${n0(T.crit)}</div><div class="l">주요 균열 · ${done}/${S.elements.length} 부재</div></div>
+    <div><div class="v">${n0(T.c3)}</div><div class="l">3D 균열</div></div>
+    <div><div class="v">${n0(Math.round(T.len))}<span style="font-size:11px;color:var(--dim)"> m</span></div><div class="l">총 길이</div></div>`;
+  const m = S.learning?.current, t = m?.test || {};
+  const pc = v => Math.round((v ?? 0) * 100);
+  $('model').innerHTML = m ? `<div class="cap">AI 모델 · 시험 성적</div><div class="nm" style="margin-bottom:2px">${esc(m.name || m.model)}</div>
+    <div class="pl"><span>진짜 균열 100개 중</span><b>${pc(t.recall_any)}<small>개 찾음</small></b></div>
+    <div class="split"><i class="hit" style="width:${pc(t.recall_any)}%"></i></div>
+    <div class="pl"><span>균열 닮은 가짜 100개 중</span><b>${pc(t.fpr_any)}<small>개 후보에 남음</small></b></div>
+    <div class="split"><i class="fa" style="width:${pc(t.fpr_any)}%"></i></div>
+    <div class="ft"><span>남은 가짜는 전문가가 거릅니다</span><a id="why2">왜 숫자가 둘?</a></div>
+    <div class="ft" style="margin-top:4px"><span>모델 교체 ${esc((m.since || '').slice(5))}</span></div>` : '';
+  if ($('why2')) $('why2').onclick = () => go('learn');
+}
+$('els').onclick = ev => { const r = ev.target.closest('.el'); if (!r) return; if (r.dataset.el !== sel) selCrack = null; sel = r.dataset.el; history.replaceState(null, '', '#el=' + sel);
+  drawRail(); drawPipe(); if (page !== 'console') go('console'); drawInsp(); openElement(sel); };
+
+/* ═════════════ 아래: 처리 단계 */
+function drawPipe() {
+  const e = cur(); if (!e) return;
+  const dn = doneN(e), live = isLive(e);
+  $('pipe').innerHTML = `<div class="lbl"><span class="cap">처리 단계</span><b>${dn}<span style="color:var(--faint)">/10</span>${live ? ' <span style="font-size:10px;color:var(--sig);">진행 중</span>' : ''}</b></div>`
+    + STAGES.map((s, i) => `<div class="stg ${stState(e, s)}" title="${STAGE[s]}"><i></i><span>${SHORT[s]}</span></div>`).join('');
+}
+
+/* ═════════════ 오른쪽: 부재 정보 */
+function drawInsp() {
+  const e = cur(); if (!e) { $('insp').innerHTML = '<div class="empty">부재가 없습니다.</div>'; return; }
+  insKey = keyOf();
+  const cr = CRIT[e.elem], c = critN(e), g = e.grade;
+  const q = (e.quality || []).map(String);
+  const pick = re => q.find(x => re.test(x));
+  const short = s => s ? esc(s.replace(/^[^:]+:\s*/, '')) : '';
+  const facts = [
+    ['축척', short(pick(/^축척/))], ['3D 정합', short(pick(/^3D 정합/))],
+    ['사진 해상도', e.pixel_mm ? `1픽셀 ≈ ${e.pixel_mm.toFixed(2)} mm · 폭 ${(e.pixel_mm * 2).toFixed(1)} mm 미만은 참고값` : ''],
+    ['GPS', short(pick(/^GPS/))], ['분석일', esc(e.date || '')],
+  ].filter(f => f[1]);
+  const kp = e.total != null ? `
+    <div class="kpi">
+      <div><div class="cap">주요 균열</div><div class="v sig">${c ?? '–'}</div><div class="n">${ruleText(cr?.rules)}</div></div>
+      <div><div class="cap">3D 균열</div><div class="v">${n0(e.total)}</div><div class="n">판정 균열 ${n0(e.real)}</div></div>
+      <div><div class="cap">총 길이</div><div class="v">${n0(e.length_m)}<small>m</small></div><div class="n">모든 3D 균열 합</div></div>
+      <div><div class="cap">검토 필요</div><div class="v">${n0(e.review)}</div><div class="n">AI 가 확신하지 못함</div></div>
+    </div>` : `<div class="empty">아직 3D 균열 결과가 없습니다. 처리 단계 ${doneN(e)}/10 · ${isLive(e) ? '지금 진행 중입니다.' : '대기 중입니다.'}</div>`;
+  const F = e.files || {};
+  const ex = [['PPT', '결과 보고서', F.report], ['PDF', '외관조사망도', F.crit_pdf || F.elev_pdf], ['XLSX', '주요 균열', F.crit_xlsx],
+    ['QGIS', 'GIS 프로젝트', F.qgis], ['HTML', '등급 초안', F.pen], ['XLSX', '깊이 측정표', F.depth]].filter(x => x[2]);
+  $('insp').innerHTML = `
+    <div class="ih"><div class="cap">선택한 부재</div>
+      <div class="code" style="margin-top:8px">${esc(e.elem)}</div>
+      <div class="sub">${esc(elName(e.elem))} · 드론 사진 ${n0(e.n_photos)}장</div>
+      ${g?.grade ? `<div class="grade"><b>${esc(g.grade)}</b>상태평가 등급 초안 · ${esc(g.status || '')}</div>` : ''}
+    </div>
+    ${kp}
+    <div id="selbox"></div>
+    <div class="iscroll">
+      ${cr?.main?.length ? `<div class="blk"><div class="sec"><span class="t" style="font-size:12px;font-weight:600">주요 균열</span><span class="cap">폭 순 · ${cr.main.length}</span></div><div id="clist"><div class="empty">불러오는 중…</div></div></div>` : ''}
+      ${facts.length ? `<div class="blk"><div class="sec"><span class="t" style="font-size:12px;font-weight:600">측정 근거</span><span class="cap">정확도</span></div>
+        <dl class="facts">${facts.map(f => `<dt>${f[0]}</dt><dd>${f[1]}</dd>`).join('')}</dl></div>` : ''}
+    </div>
+    ${ex.length ? `<div class="exp">${ex.map(x => `<button data-f="${esc(x[2])}"><span class="mono">${x[0]}</span>${x[1]}</button>`).join('')}</div>` : ''}`;
+  $('insp').querySelectorAll('.exp button').forEach(b => b.onclick = async () => { await api('/api/open', { elem:e.elem, path:b.dataset.f }); toast('여는 중…'); });
+  if (cr?.main?.length) loadList(e);
+  if (selCrack) showSel(selCrack);
+}
+async function loadList(e) {
+  if (!LIST[e.elem]) { try { LIST[e.elem] = await (await fetch(`/api/cracks/${e.elem}`)).json(); } catch { LIST[e.elem] = []; } }
+  const by = new Map(LIST[e.elem].map(c => [c.id, c]));
+  // 12/1 폭이 기준: 넓은 것부터 (폭이 같으면 긴 것부터)
+  const main = (CRIT[e.elem]?.main || []).map(id => by.get(id)).filter(Boolean).filter(c => !W.exp || expOK(c)).sort((a, b) => (wid(b) - wid(a)) || (b.length_m - a.length_m));
+  const box = $('clist'); if (!box || e.elem !== sel) return;
+  box.innerHTML = main.map((c, i) => {
+    const w = c.width_est_max_mm ?? c.width_max_mm;
+    return `<div class="cl ${selCrack?.id === c.id ? 'on' : ''}" data-id="${c.id}"><span class="i">${two(i + 1)}</span>
+      <span class="id">${esc(c.id.replace(e.elem + '-', ''))}${expYes(c.human) ? '<span class="tag ok">전문가 확인</span>' : ''}<small>${FACE[c.face] || c.face} · 사진 ${c.photos}장</small></span>
+      <span class="m">${c.length_m.toFixed(2)} m</span><span class="w">${w != null ? w.toFixed(2) + ' mm' : ''}</span></div>`;
+  }).join('');
+  box.onclick = ev => { const r = ev.target.closest('.cl'); if (r) selectCrack(r.dataset.id, true); };
+}
+
+/* ═════════════ 3D 뷰포트 */
+const vp = $('vp');
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+vp.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 3000); camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = .08;
+scene.add(new THREE.HemisphereLight(0xdfe6ee, 0x20262d, 1.25));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(30, -40, 60); scene.add(sun);
+const world = new THREE.Group(); scene.add(world);
+const W = { el:null, mesh:null, mats:[], grid:null, all:null, cand:[], main:[], byId:new Map(), data:null, tex:true, mode:'main', ctr:new THREE.Vector3(), size:10 };
+// 12/9 판넬 그림: 주소에 #exp=1 을 붙이면 주요 균열 중 전문가가 '균열'로 확인한 것만 그린다 (기본 화면은 그대로)
+W.exp = new URLSearchParams(location.hash.slice(1)).get('exp') === '1';
+// 12/10 바깥 자료용: #exp=1&hide=SE-C558,… 로 고른 균열을 3D·목록·단추에서 뺀다 (예: 전문가가 균열로 봤지만 곧은 시공 이음처럼 보이는 긴 가로줄)
+W.hide = (new URLSearchParams(location.hash.slice(1)).get('hide') || '').split(',').map(x => x.trim()).filter(Boolean);
+const expOK = c => expYes(c.human) && !W.hide.some(h => c.id === h || c.id.endsWith('-' + h));
+const MAT_MAIN = () => new LineMaterial({ color:0xF5B800, linewidth:3, worldUnits:false, depthTest:true });
+const MAT_CAND = () => new LineMaterial({ color:0xFF8A3D, linewidth:2, worldUnits:false, transparent:true, opacity:.9 });
+let selCrack = null;
+
+function resize() {
+  const r = vp.getBoundingClientRect(); if (!r.width) return;
+  renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+  [...W.main, ...W.cand].forEach(l => { l.material.resolution.set(r.width, r.height); l.userData.ghostMat?.resolution.set(r.width, r.height); });
+}
+new ResizeObserver(resize).observe(vp);
+// 흰 첫 화면(전체 결과)에 쓰는 3D 그림 (12/1 사용자 '하얀 애플형 + 3D 분석은 검은 화면, 합쳐봐'): 주소에 #el=<부재>&poster=1 을 붙여 열면
+// 모델을 다 불러온 뒤 기본 '입체' 시점을 1600×1000 으로 한 번 그려 결과\<부재>_3D분석.jpg 로 저장 (서버 /api/poster).
+// 화면 글자(HUD)는 캔버스 밖이라 안 들어감. 배경은 이 화면과 같은 검정
+async function savePoster() {
+  if (!W.mesh) return;
+  const PW = 1600, PH = 1000, pr = renderer.getPixelRatio();
+  renderer.setPixelRatio(1); renderer.setSize(PW, PH, false);
+  camera.aspect = PW / PH; camera.updateProjectionMatrix();
+  [...W.main, ...W.cand].forEach(l => { l.material.resolution.set(PW, PH); l.userData.ghostMat?.resolution.set(PW, PH); });
+  view('iso', false); fly = null;
+  renderer.setClearColor(0x0A0D11, 1); renderer.render(scene, camera);
+  const img = renderer.domElement.toDataURL('image/jpeg', .9);
+  renderer.setClearColor(0x000000, 0); renderer.setPixelRatio(pr); resize();
+  try { const r = await api('/api/poster', { elem:W.el, img }); toast(`첫 화면 3D 그림을 저장했습니다 (${r.kb} KB)`); document.title = 'poster:ok'; }
+  catch { document.title = 'poster:fail'; }
+}
+
+function disposeModel() {
+  world.clear(); W.mesh = null; W.own = null; W.ref = null; W.noInner = false; W.mats = []; W.main = []; W.cand = []; W.all = null; W.byId.clear(); W.el = null; W.data = null; selCrack = null;
+}
+function msg(big, sm, prog) {
+  $('msg').innerHTML = big ? `<div class="cap">${esc(sm?.cap || '')}</div><div class="big">${esc(big)}</div>${sm?.t ? `<div class="sm">${esc(sm.t)}</div>` : ''}${prog != null ? `<div class="prog"><i style="width:${prog}%"></i></div>` : ''}` : '';
+}
+function hudTL(e, d) {
+  const q = (e.quality || []).map(String);
+  const reg = q.find(x => /^3D 정합/.test(x));
+  $('hud-tl').innerHTML = `<div class="ttl">${esc(elName(e.elem))}<span class="mono">${esc(e.elem)}</span></div>
+    <div><span class="k">모델</span> ${W.ref && d ? `3D 성과품 (iTwin 모델)${W.ref.fill ? ' · 어두운 회색은 성과품에 없는 곳' : ''}` : `3D · ${reg ? esc(reg.replace(/^[^:]+:\s*/, '')) : '사진 정합'}`}</div>
+    ${d ? `<div><span class="k">균열</span> 3D 균열 ${n0(d.cracks.length)} · 촬영거리 약 ${esc(d.summary?.['촬영거리(중앙값, m)'] ?? '')} m</div>` : ''}`;
+}
+
+let loadTok = 0;
+async function openElement(code) {
+  const e = S?.elements.find(x => x.elem === code); if (!e) return;
+  hudTL(e, null); drawFilters();
+  if (W.el === code) return;
+  const tok = ++loadTok; disposeModel();
+  if (!e.viewer) {
+    msg('3D 결과가 아직 없습니다', { cap:'3D 없음', t:`${elName(e.elem)} · 처리 단계 ${doneN(e)}/10${isLive(e) ? ' · 지금 진행 중' : ''}. '3D 뷰어' 단계가 끝나면 여기에 나타납니다.` });
+    $('hud-br').innerHTML = ''; $('scalebar').innerHTML = ''; return;
+  }
+  msg('3D 모델을 불러오는 중', { cap:'3D 모델' }, 0);
+  try {
+    const cfg = await (await fetch(`/r/${code}/viewer/config.json`)).json();
+    const key = Object.keys(cfg.cracks)[0];
+    // 성과품 3D (11/30): 교수님 iTwin 성과품에서 이 부재 자리만 꺼낸 것(결과\ref3d, tools\ref3d_from_sm.py)이 있으면 그것을 보여 주고,
+    // 성과품이 덮지 않는 곳은 우리 사진 모델을 흐린 껍데기로 깐다 (균열 선이 허공에 뜨지 않게). 없으면 예전처럼 우리 사진 모델만.
+    // ?ref=<이름> 이면 결과\ref3d\<이름>.glb (다른 성과품을 견줘 볼 때, 12/1). 기본은 model
+    const rn = (new URLSearchParams(location.search).get('ref') || 'model').replace(/[^A-Za-z0-9_-]/g, '');
+    const rf = n => rn === 'model' ? `${n}` : `${rn}_${n}`;
+    let ref = null;
+    try { const r = await fetch(`/r/${code}/ref3d/${rf('info')}.json`); if (r.ok) ref = await r.json(); } catch { ref = null; }
+    const prog = ev => { if (tok === loadTok && ev.total) msg('3D 모델을 불러오는 중', { cap:ref ? '3D 성과품' : '3D 모델' }, Math.round(ev.loaded / ev.total * 100)); };
+    const [data, gltf, own] = await Promise.all([
+      fetch(`/r/${code}/viewer/${cfg.cracks[key]}`).then(r => r.json()),
+      new GLTFLoader().loadAsync(ref ? `/r/${code}/ref3d/${ref.model || rn + '.glb'}` : `/r/${code}/viewer/${cfg.model}`, prog),
+      ref?.fill ? new GLTFLoader().loadAsync(`/r/${code}/ref3d/${rf('fill')}.glb`).catch(() => null) : null,
+    ]);
+    if (tok !== loadTok) return;
+    W.ref = ref;
+    build(e, data, gltf.scene, own?.scene || null);
+    msg(''); hudTL(e, data);
+    const sc = $('scan'); sc.classList.remove('go'); void sc.offsetWidth; sc.classList.add('go');
+    if (new URLSearchParams(location.hash.slice(1)).get('poster')) setTimeout(savePoster, 600);
+  } catch (err) {
+    if (tok === loadTok) msg('3D 모델을 열지 못했습니다', { cap:'오류', t:String(err.message || err) });
+  }
+}
+
+function build(e, data, mesh, own) {
+  W.el = e.elem; W.data = data;
+  const cr = CRIT[e.elem] || {}; const MAIN = new Set(cr.main || []), CAND = new Set(cr.cand || []);
+  const backs = [];
+  mesh.traverse(o => { if (!o.isMesh) return;
+    let tex = o.material;
+    if (W.ref) {
+      // 성과품: 사진 색을 그대로 (조명을 다시 주면 사진에 이미 든 그늘에 그늘이 겹쳐 어두워짐). 겉면만 사진, 안쪽 면은 어두운 단색 -
+      // 겉만 있는 껍데기라 위에서 내려다보면 거더 안쪽에 사진이 뒤집혀 비쳤다 (11/30 화면에서 확인)
+      tex = new THREE.MeshBasicMaterial({ map:o.material.map, side:THREE.FrontSide });
+      if (tex.map) tex.map.anisotropy = 8;
+      backs.push(o);
+    } else { tex.side = THREE.DoubleSide; tex.metalness = 0; tex.roughness = 1; tex.color?.setScalar(.72); }
+    tex.polygonOffset = true; tex.polygonOffsetFactor = 2; tex.polygonOffsetUnits = 4;
+    // 형상 보기: 모델 파일에 법선이 없어 그냥 조명을 주면 까맣게 나옴 (11/29 확인) -> 면 단위 음영(flatShading)
+    const geo = new THREE.MeshStandardMaterial({ color:0x8C96A0, roughness:.9, metalness:0, flatShading:true, side:THREE.DoubleSide, polygonOffset:true, polygonOffsetFactor:2, polygonOffsetUnits:4 });
+    W.mats.push({ o, tex, geo }); });
+  if (backs.length) {
+    const inner = new THREE.MeshBasicMaterial({ color:0x1B2128, side:THREE.BackSide, polygonOffset:true, polygonOffsetFactor:2, polygonOffsetUnits:4 });
+    for (const o of backs) { const b = new THREE.Mesh(o.geometry, inner); b.userData.inner = true; o.add(b); }
+  }
+  W.mesh = mesh; world.add(mesh); applyTex();
+  // 성과품이 덮지 않는 곳 (결과\ref3d\fill.glb = 우리 사진 모델에서 성과품 표면과 먼 면만): 흐린 껍데기로 - 균열 선이 허공에 뜨지 않게
+  if (own) {
+    // 우리 사진 모델은 성긴 점으로 만든 면에 점 색만 있다 (사진 질감 없음): 어둡게 눌러 '성과품이 아닌 곳'으로 보이게. 색이 없으면 반투명 단색
+    own.traverse(o => { if (!o.isMesh) return;
+      o.material = o.geometry.attributes.color
+        ? new THREE.MeshBasicMaterial({ vertexColors:true, color:0x5E6873, side:THREE.DoubleSide, polygonOffset:true, polygonOffsetFactor:2, polygonOffsetUnits:4 })
+        : new THREE.MeshBasicMaterial({ color:0x4E6278, transparent:true, opacity:.16, side:THREE.DoubleSide, depthWrite:false }); });
+    W.own = own; world.add(own);
+  }
+  // 모든 균열 (얇은 선 한 묶음), 후보·주요 균열 (굵은 선)
+  const seg = [];
+  for (const c of data.cracks) {
+    W.byId.set(c.id, c);
+    if (MAIN.has(c.id) || CAND.has(c.id)) continue;
+    for (let i = 1; i < c.pts.length; i++) seg.push(...c.pts[i - 1], ...c.pts[i]);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+  W.all = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color:0x9AA4AE, transparent:true, opacity:.55 }));
+  W.all.renderOrder = 5; world.add(W.all);
+  // 성과품 위에서는 균열 선이 표면에서 몇 cm 떠 있거나 뒤로 들어가 있을 수 있다 (두 모델의 차이 - 12/1 SW-C173 이 면에 가려 안 보였음):
+  // 가려진 부분도 흐리게 비쳐 보이게 같은 선을 깊이 검사 없이 한 번 더 그린다
+  const fat = (c, mat) => { const lg = new LineGeometry(); lg.setPositions(c.pts.flat()); const l = new Line2(lg, mat); l.computeLineDistances(); l.userData = c; l.renderOrder = 10; world.add(l);
+    if (W.ref) { const gm = mat.clone(); gm.depthTest = false; gm.transparent = true; gm.opacity = .35; const g2 = new Line2(lg, gm); g2.renderOrder = 9; g2.userData.ghost = true; l.add(g2); l.userData.ghostMat = gm; }
+    return l; };
+  for (const id of CAND) { const c = W.byId.get(id); if (c) W.cand.push(fat(c, MAT_CAND())); }
+  for (const id of MAIN) { const c = W.byId.get(id); if (c) W.main.push(fat(c, MAT_MAIN())); }
+  // 바닥 격자 (1 m) - 모델 아래
+  const box = new THREE.Box3().setFromObject(mesh);
+  const size = box.getSize(new THREE.Vector3()); W.size = size.length();
+  const span = Math.ceil(Math.max(size.x, size.y) * 1.6 / 2) * 2;
+  const grid = new THREE.GridHelper(span, span, 0x2A323C, 0x161B21); grid.rotation.x = Math.PI / 2;
+  grid.position.set(box.getCenter(new THREE.Vector3()).x, box.getCenter(new THREE.Vector3()).y, box.min.z - .02);
+  grid.material.transparent = true; grid.material.opacity = .9; W.grid = grid; world.add(grid);
+  resize(); applyMode(); view('iso', false); drawFilters();
+  if (W.exp) loadList(e).then(() => { applyMode(); drawFilters(); });
+}
+function applyTex() { for (const m of W.mats) m.o.material = W.tex ? m.tex : m.geo; W.mesh?.traverse(o => { if (o.userData.inner) o.visible = W.tex && !W.noInner; }); $('texb').classList.toggle('on', W.tex); }
+function applyMode() {
+  const m = W.mode;
+  if (W.exp) { const ok = new Set((LIST[W.el] || []).filter(expOK).map(c => c.id));
+    if (W.all) W.all.visible = false; W.cand.forEach(l => l.visible = false); W.main.forEach(l => l.visible = ok.has(l.userData.id)); return; }
+  if (W.all) W.all.visible = m === 'all';
+  W.cand.forEach(l => l.visible = m !== 'main');
+  W.main.forEach(l => l.visible = true);
+}
+function focusBox() {
+  const b = new THREE.Box3(); const set = W.main.length ? W.main : null;
+  if (set) set.forEach(l => b.expandByObject(l)); else if (W.mesh) b.setFromObject(W.mesh);
+  return b;
+}
+let fly = null;
+function flyTo(target, pos, ms = 650) { fly = { t0:performance.now(), ms, a:{ t:controls.target.clone(), p:camera.position.clone() }, b:{ t:target, p:pos } }; }
+function view(kind, anim = true) {
+  if (!W.mesh) return;
+  const mb = new THREE.Box3().setFromObject(W.mesh), ctr = mb.getCenter(new THREE.Vector3()), d = mb.getSize(new THREE.Vector3()).length();
+  // 성과품이 있으면 '입체'는 그 도구가 정한 방향에서 (다리 축에 거의 수직, 성과품 쪽에서, 눈높이는 조금 아래 - 겉만 있는 모델이라 위에서 보면 속이 보임)
+  const vd = W.ref?.view_dir;
+  const pos = kind === 'top' ? ctr.clone().add(new THREE.Vector3(0, -.001 * d, d * 1.25))
+    : vd ? ctr.clone().add(new THREE.Vector3(vd[0], vd[1], vd[2]).multiplyScalar(d * 1.3))
+    : ctr.clone().add(new THREE.Vector3(d * .62, -d * .78, d * .42));
+  if (anim) flyTo(ctr, pos); else { controls.target.copy(ctr); camera.position.copy(pos); controls.update(); }
+}
+$('views').onclick = ev => { const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.v === 'tex') { W.tex = !W.tex; applyTex(); } else view(b.dataset.v); };
+
+function drawFilters() {
+  const e = cur(); const cr = CRIT[e?.elem] || {};
+  if (!e?.viewer) { $('filters').style.display = 'none'; return; }
+  $('filters').style.display = 'flex';
+  const MS = new Set(cr.main || []);
+  const B = W.exp ? [['main', '전문가 확인 균열', (LIST[e.elem] || []).filter(c => MS.has(c.id) && expOK(c)).length, 'var(--sig)']]
+    : [['main', '주요 균열', cr.main?.length, 'var(--sig)'], ['cand', '+ 확인 후보', cr.cand?.length, 'var(--cand)'], ['all', '전체', e.total, '#9AA4AE']];
+  $('filters').innerHTML = B.map(b => `<button data-m="${b[0]}" class="${W.mode === b[0] ? 'on' : ''}"><span class="sw" style="background:${b[3]}"></span>${b[1]}<span class="num">${b[2] != null ? n0(b[2]) : ''}</span></button>`).join('');
+}
+$('filters').onclick = ev => { const b = ev.target.closest('button'); if (!b) return; W.mode = b.dataset.m; applyMode(); drawFilters(); };
+
+// 선택
+function selectCrack(id, doFly) {
+  const c = W.byId.get(id) || LIST[sel]?.find(x => x.id === id); if (!c) return;
+  selCrack = { ...(LIST[sel]?.find(x => x.id === id) || {}), ...c };
+  [...W.main, ...W.cand].forEach(l => { const on = l.userData.id === id;
+    l.material.color.setHex(on ? 0xFFFFFF : (W.main.includes(l) ? 0xF5B800 : 0xFF8A3D)); l.material.linewidth = on ? 5 : (W.main.includes(l) ? 3 : 2);
+    const gm = l.userData.ghostMat; if (gm) { gm.color.copy(l.material.color); gm.linewidth = l.material.linewidth; gm.opacity = on ? 1 : .35; } });
+  document.querySelectorAll('.cl').forEach(r => r.classList.toggle('on', r.dataset.id === id));
+  showSel(selCrack);
+  if (doFly && c.pts) {
+    const b = new THREE.Box3(); c.pts.forEach(p => b.expandByPoint(new THREE.Vector3(...p)));
+    const ctr = b.getCenter(new THREE.Vector3()); const r = Math.max(b.getSize(new THREE.Vector3()).length() * 2.2, 2.2);
+    flyTo(ctr, ctr.clone().add(openDir(ctr, r).multiplyScalar(r)));
+  }
+}
+// 균열을 가리지 않는 쪽 찾기: 균열 가운데에서 여러 방향으로 광선을 쏴 r 안에 모델 면이 없는 방향 중 지금 시선과 가장 가까운 쪽
+// (지금 시선 그대로 날아가면 교각 반대편 면의 균열은 면 뒤에 숨었다 - 11/29 확인)
+const _ray = new THREE.Raycaster();
+function openDir(ctr, r) {
+  const now = camera.position.clone().sub(controls.target).normalize();
+  if (!W.mesh) return now;
+  const dirs = [];
+  for (let a = 0; a < 360; a += 30) for (const z of [-.35, 0, .35, .7]) dirs.push(new THREE.Vector3(Math.sin(a * Math.PI / 180), Math.cos(a * Math.PI / 180), z).normalize());
+  dirs.push(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1));
+  let best = null, bs = -Infinity;
+  for (const d of dirs) {
+    let free = null;
+    if (W.ref) {
+      // 성과품은 겉만 있는 껍데기라 속이 비어 있다: 그 방향에서 균열을 바라볼 때 처음 닿는 면이 균열이 놓인 겉면이어야 한다
+      // (11/30: 바깥으로 쏜 광선만 보면 교각 속에서 벽 뒷면을 보는 방향을 골랐음). 아무것도 안 닿으면 성과품 밖의 균열 -> 아래 예전 방식
+      _ray.set(ctr.clone().addScaledVector(d, r), d.clone().negate()); _ray.far = r + .5;
+      const h = _ray.intersectObject(W.mesh, true)[0];
+      if (h) free = !h.object.userData.inner && Math.abs(h.distance - r) < .35;
+    }
+    if (free === null) {
+      _ray.set(ctr.clone().addScaledVector(d, .04), d); _ray.far = r;
+      free = _ray.intersectObject(W.mesh, true).length === 0;
+    }
+    const s = (free ? 10 : 0) + d.dot(now) + (d.z > -.1 ? .3 : 0);
+    if (s > bs) { bs = s; best = d; }
+  }
+  return best;
+}
+function showSel(c) {
+  const box = $('selbox'); if (!box) return;
+  if (!c) { box.innerHTML = ''; return; }
+  const w = c.width_est_max_mm ?? c.width_max_mm, p0 = c.pts?.[0];
+  box.innerHTML = `<div class="sel"><div class="top"><span class="id">${esc(c.id.replace(sel + '-', ''))}</span><button class="x" id="selx">닫기 ✕</button></div>
+    <a href="/thumb/${sel}/${c.id}.jpg" target="_blank"><img src="/thumb/${sel}/${c.id}.jpg" alt="균열 사진" onerror="this.style.display='none'"></a>
+    <div class="grid"><div><span class="cap">길이</span><b>${c.length_m?.toFixed(2)} m</b></div>
+      <div><span class="cap">최대폭</span><b>${w != null ? w.toFixed(2) : '–'} mm</b></div>
+      <div><span class="cap">사진</span><b>${c.photos ?? '–'}장</b></div></div>
+    <div class="xyz">${FACE[c.face] || c.face} · ${expYes(c.human) ? '전문가 확인: 균열' : c.status === '균열' ? 'AI 판정: 균열 (전문가 확인 전)' : 'AI 판정: 검토 필요'}${p0 ? `<br>시작점 X ${p0[0].toFixed(2)} · Y ${p0[1].toFixed(2)} · Z ${p0[2].toFixed(2)} (모델 좌표, m)` : ''}</div></div>`;
+  $('selx').onclick = () => { selCrack = null; showSel(null); [...W.main].forEach(l => { l.material.color.setHex(0xF5B800); l.material.linewidth = 3; });
+    W.cand.forEach(l => { l.material.color.setHex(0xFF8A3D); l.material.linewidth = 2; }); document.querySelectorAll('.cl.on').forEach(r => r.classList.remove('on')); };
+}
+// 클릭: 굵은 선을 화면 거리로 고름 (Line2 는 기본 광선 판정이 약해서 직접 계산)
+renderer.domElement.addEventListener('pointerdown', ev => { renderer.domElement._down = [ev.clientX, ev.clientY]; });
+renderer.domElement.addEventListener('pointerup', ev => {
+  const d = renderer.domElement._down; if (!d || Math.hypot(ev.clientX - d[0], ev.clientY - d[1]) > 4) return;
+  const r = renderer.domElement.getBoundingClientRect(); const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  let best = null, bd = 12;
+  for (const l of [...W.main, ...W.cand]) { if (!l.visible) continue;
+    const pts = l.userData.pts;
+    for (let i = 0; i < pts.length; i += Math.max(1, Math.floor(pts.length / 60))) {
+      const v = new THREE.Vector3(...pts[i]).project(camera); if (v.z > 1) continue;
+      const dd = Math.hypot((v.x + 1) / 2 * r.width - mx, (1 - v.y) / 2 * r.height - my);
+      if (dd < bd) { bd = dd; best = l.userData.id; } } }
+  if (best) selectCrack(best, false);
+});
+
+// 계측 HUD: 축척 막대, 방위, 시점 정보 (실제 카메라 값)
+function niceLen(m) { const s = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50]; return s.reduce((a, b) => Math.abs(b - m) < Math.abs(a - m) ? b : a); }
+function drawHud() {
+  if (!W.mesh) return;
+  const r = vp.getBoundingClientRect(); const dist = camera.position.distanceTo(controls.target);
+  const mPerPx = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / r.height;
+  const L = niceLen(mPerPx * 110), px = L / mPerPx;
+  $('scalebar').innerHTML = `<span><span class="k">축척</span> ${L < 1 ? (L * 100) + ' cm' : L + ' m'}</span><div class="bar" style="width:${px.toFixed(0)}px"></div><span class="k">초점 거리 ${dist.toFixed(1)} m</span>`;
+  const v = camera.position.clone().sub(controls.target);
+  const az = (Math.atan2(v.x, v.y) * 180 / Math.PI + 360) % 360, el = Math.atan2(v.z, Math.hypot(v.x, v.y)) * 180 / Math.PI;
+  // 성과품은 윗면(상판 위)이 없는 껍데기: 위에서 내려다볼 때는 어두운 안쪽 면을 숨겨 속(교각 머리 윗면·균열)이 내려다보이게
+  if (W.ref && W.mesh && W.noInner !== (el > 55)) { W.noInner = el > 55; applyTex(); }
+  const rot = 180 - az; const t = controls.target;
+  $('compass').innerHTML = `<circle cx="32" cy="32" r="27" fill="rgba(11,14,18,.7)" stroke="#29313B"/>
+    ${[...Array(36)].map((_, i) => { const a = (i * 10 + rot) * Math.PI / 180, r1 = i % 9 ? 24 : 21; return `<line x1="${32 + Math.sin(a) * r1}" y1="${32 - Math.cos(a) * r1}" x2="${32 + Math.sin(a) * 27}" y2="${32 - Math.cos(a) * 27}" stroke="${i % 9 ? '#3A444F' : '#A9B2BC'}" stroke-width="1"/>`; }).join('')}
+    <text x="${32 + Math.sin(rot * Math.PI / 180) * 14}" y="${32 - Math.cos(rot * Math.PI / 180) * 14 + 3.5}" text-anchor="middle" font-family="Pretendard,Malgun Gothic" font-size="10" font-weight="700" fill="#F5B800">북</text>
+    <line x1="32" y1="5" x2="32" y2="11" stroke="#E7EBEF" stroke-width="1.5"/>`;
+  $('hud-br').innerHTML = `<div><span class="k">방위</span> ${az.toFixed(0).padStart(3, '0')}° · <span class="k">앙각</span> ${el.toFixed(0)}°</div>
+    <div><span class="k">초점</span> X ${t.x.toFixed(2)} · Y ${t.y.toFixed(2)} · Z ${t.z.toFixed(2)}</div><div class="k">모델 좌표 (m)</div>`;
+}
+let hudT = 0;
+renderer.setAnimationLoop(now => {
+  if (fly) { const k = Math.min(1, (now - fly.t0) / fly.ms), e = 1 - Math.pow(1 - k, 3);
+    controls.target.lerpVectors(fly.a.t, fly.b.t, e); camera.position.lerpVectors(fly.a.p, fly.b.p, e); if (k >= 1) fly = null; }
+  controls.update(); renderer.render(scene, camera);
+  if (now - hudT > 120) { hudT = now; drawHud(); }
+});
+
+/* ═════════════ 전체 화면 쪽: 정확도 · 작업 */
+function drawPage() {
+  if (!S) return;
+  if (page === 'learn') return learnPage();
+  if (page === 'jobs') return jobsPage();
+}
+function learnPage() {
+  const L = S.learning || {}, m = L.current || {}, t = m.test || {}, sets = (L.sets || []).slice().sort((a, b) => String(b.made || '').localeCompare(String(a.made || '')));
+  const labels = sets.reduce((a, s) => a + (s.done || 0), 0);
+  $('page').innerHTML = `<div class="pg">
+    <div class="cap">02 · 정확도</div><h1 style="margin-top:8px">전문가가 판정할수록 AI 가 좋아집니다</h1>
+    <div class="lead">검수 묶음을 판정하면 학습·평가가 자동으로 돌고, 나아졌을 때만 기본 모델을 바꿉니다.</div>
+    ${(() => {
+      // 쉬운 말로 (11/30): 실수 두 가지(놓침 · 가짜를 균열로 봄)를 따로, '100개 중 몇 개'와 실제 개수로. 통계 용어는 작은 글씨로만
+      const pc = v => Math.round((v ?? 0) * 100), ny = t.n_yes ?? 0, nn = t.n_no ?? 0;
+      const hit = Math.round((t.recall_any ?? 0) * ny), fa = Math.round((t.fpr_any ?? 0) * nn);
+      return `<div class="two">
+      <div><div class="q">실수 ① 진짜 균열을 놓치지 않는가</div>
+        <div class="a">진짜 균열 100개 중<b>${pc(t.recall_any)}</b>개를 찾습니다</div>
+        <div class="split"><i class="hit" style="width:${pc(t.recall_any)}%"></i></div>
+        <div class="sl"><span>찾음 ${n0(hit)}개</span><span>놓침 ${n0(ny - hit)}개</span></div>
+        <div class="n">전문가가 '균열'로 판정한 시험용 사진 조각 ${n0(ny)}장으로 잰 값입니다 (학습에 쓰지 않은 것) · 통계 용어로는 재현율 ${pc(t.recall_any)} %</div></div>
+      <div><div class="q">실수 ② 균열이 아닌 것을 균열로 보지 않는가</div>
+        <div class="a">균열 닮은 가짜 100개 중<b style="color:var(--cand)">${pc(t.fpr_any)}</b>개가 후보에 남습니다</div>
+        <div class="split"><i class="fa" style="width:${pc(t.fpr_any)}%"></i></div>
+        <div class="sl"><span>후보에 남음 ${n0(fa)}개 → 전문가가 사진으로 거름</span><span>AI 가 걸러냄 ${n0(nn - fa)}개</span></div>
+        <div class="n">전문가가 '균열 아님'으로 판정한 시험용 사진 조각 ${n0(nn)}장(이음선·얼룩·모서리처럼 균열과 헷갈리는 자리)으로 잰 값입니다 · 통계 용어로는 오탐률 ${pc(t.fpr_any)} %</div></div>
+    </div>
+    <div class="why"><b>왜 숫자가 둘인가요?</b> AI 의 실수는 두 가지입니다. 진짜 균열을 <b>놓치는 실수</b>와, 균열이 아닌 것을 <b>균열로 잘못 보는 실수</b>입니다.
+      더 많이 찾도록 맞추면 잘못 보는 것도 함께 늘어서, 한 숫자로 합치면 어느 쪽 실수가 많은지 가려집니다. 그래서 따로 잽니다.<br>
+      점검에서는 놓치는 쪽이 더 위험하므로, 이 프로그램은 <b>놓치지 않는 쪽</b>에 맞추고 잘못 본 후보는 전문가 검수에서 거릅니다.
+      AI 가 '균열'로 <b>확정</b>한 것만 보면 가짜가 섞이는 비율은 100개 중 ${pc(t.fpr_sure)}개입니다 (그 대신 확정으로 찾는 진짜 균열은 100개 중 ${pc(t.recall_sure)}개).</div>`; })()}
+    <div class="row4" style="grid-template-columns:1fr 1fr;margin-top:18px">
+      <div><div class="cap">전문가 판정</div><div class="v">${n0(labels)}</div><div class="n">검수 묶음 ${sets.length}개 · 학습 ${esc(L.n_rounds ?? '')}회</div></div>
+      <div><div class="cap">지금 모델</div><div class="v" style="font-family:var(--sans);font-size:16px;font-weight:600;letter-spacing:-.01em;line-height:1.4;margin-top:14px">${esc(m.name || m.model || '')}</div><div class="n">${esc(m.since || '')} 교체</div></div>
+    </div>
+    <h2><span>검수 묶음</span><a class="lnk" href="/#page=learn" style="font-size:12px;font-weight:400">검수 시작·묶음 만들기는 전체 결과 화면에서 →</a></h2>
+    <div class="tbl"><div class="tr h" style="grid-template-columns:1.6fr 90px 90px 1fr 110px"><span>묶음</span><span>균열</span><span>아님</span><span>진행</span><span>만든 날</span></div>
+    ${sets.map(s => `<div class="tr" style="grid-template-columns:1.6fr 90px 90px 1fr 110px">
+      <span class="mono" style="font-size:11.5px">${esc(s.name)}</span><span class="num">${n0(s.yes)}</span><span class="num">${n0(s.no)}</span>
+      <span style="display:flex;align-items:center;gap:12px"><span class="meter" style="flex:1"><i class="${s.done >= s.total ? 'full' : ''}" style="width:${s.total ? s.done / s.total * 100 : 0}%"></i></span><span class="num" style="font-size:11px;color:var(--dim)">${n0(s.done)}/${n0(s.total)}</span></span>
+      <span class="num" style="font-size:11px;color:var(--dim)">${esc(s.made || '')}</span></div>`).join('')}</div></div>`;
+}
+const JK = { running:['run', '진행'], queued:['run', '대기'], done:['ok', '완료'], ok:['ok', '완료'], ended:['', '끝남'], stopped:['', '중지'], failed:['bad', '실패'], error:['bad', '실패'] };
+function jobsPage() {
+  const js = (S.jobs || []).slice().sort((a, b) => (b.created || 0) - (a.created || 0));
+  const o = S.outside || [];
+  $('page').innerHTML = `<div class="pg"><div class="cap">03 · 작업</div><h1 style="margin-top:8px">작업</h1>
+    <div class="lead">그래픽카드가 하나라서 작업은 한 번에 하나씩 순서대로 돕니다. 줄을 누르면 로그가 열립니다.</div>
+    ${o.length ? `<h2>이 화면 밖에서 도는 작업</h2><div class="tbl">${o.map(x => `<div class="tr" style="grid-template-columns:14px 1fr auto"><span class="led run"></span><span>${esc(x.what)}</span><span class="cap">${x.gpu ? 'GPU' : ''}</span></div>`).join('')}</div>` : ''}
+    <h2>이 화면에서 넣은 작업 <span class="cap">${js.length}</span></h2>
+    <div class="tbl">${js.map(j => { const k = JK[j.status] || ['', j.status];
+      return `<div class="tr" data-j="${esc(j.id)}" style="grid-template-columns:14px 44px 1fr 190px 60px;cursor:pointer">
+        <span class="led ${k[0]}"></span><span class="cap" style="color:var(--tx2)">${k[1]}</span><span>${esc(j.title)}</span>
+        <span class="num" style="font-size:11px;color:var(--dim)">${hm(j.created)} · ${dur(j.started, j.ended)}</span>
+        <span>${j.status === 'running' || j.status === 'queued' ? `<button class="stopb" data-stop="${esc(j.id)}">멈춤</button>` : ''}</span>
+        <div class="job-tail">${esc(j.tail || '')}</div></div>`; }).join('') || '<div class="empty">작업 기록이 없습니다.</div>'}</div></div>`;
+  $('page').querySelectorAll('[data-j]').forEach(r => r.onclick = ev => {
+    if (ev.target.dataset.stop) return; r.classList.toggle('open'); });
+  $('page').querySelectorAll('[data-stop]').forEach(b => b.onclick = async ev => { ev.stopPropagation();
+    if (!confirm('이 작업을 멈출까요? 끝난 단계는 남아서 나중에 이어서 할 수 있습니다.')) return; await api('/api/stop', { id:b.dataset.stop }); refresh(); });
+}
+
+/* ═════════════ 시작 */
+const h = new URLSearchParams(location.hash.slice(1));
+if (h.get('page') && h.get('page') !== 'console') go(h.get('page'));
+await refresh();
+setInterval(refresh, 3000);
+addEventListener('keydown', ev => { if (ev.target.tagName === 'INPUT') return;
+  if (ev.key === '1') go('console'); if (ev.key === '2') go('learn'); if (ev.key === '3') go('jobs');
+  if (ev.key === 'Escape' && selCrack) $('selx')?.click(); });
+</script>
+</body>
+</html>

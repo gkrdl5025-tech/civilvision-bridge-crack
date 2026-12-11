@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>균열 검수</title>
+<style>
+  :root { --bg:#14171c; --panel:#1d2128; --line:#2c323c; --text:#e6e9ee; --muted:#9aa3b0; --yes:#2fbf71; --no:#e5484d; --skip:#8b93a1; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, "Malgun Gothic", sans-serif; display:flex; flex-direction:column; align-items:center; min-height:100vh; padding:16px; }
+  header { width:min(100%, 660px); display:flex; justify-content:space-between; align-items:baseline; gap:12px; }
+  h1 { font-size:17px; margin:0; }
+  #count { color:var(--muted); font-variant-numeric:tabular-nums; }
+  #bar { width:min(100%, 660px); height:4px; background:var(--line); border-radius:2px; margin:8px 0 6px; overflow:hidden; }
+  #bar i { display:block; height:100%; background:var(--yes); width:0; }
+  #qinfo { width:min(100%, 660px); min-height:18px; margin-bottom:6px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  #stage { position:relative; width:min(100%, 660px, calc(100vh - 230px)); aspect-ratio:1; background:#000; border:2px solid var(--line); border-radius:6px; overflow:hidden; }
+  #stage.yes { border-color:var(--yes); } #stage.no { border-color:var(--no); } #stage.skip { border-color:var(--skip); }
+  canvas { width:100%; height:100%; display:block; }
+  #badge { position:absolute; top:10px; left:10px; padding:2px 10px; border-radius:12px; font-weight:600; display:none; }
+  #part { position:absolute; bottom:10px; left:10px; padding:3px 10px; border-radius:12px; background:rgba(0,0,0,.7); color:#fff; font-size:12px; display:none; cursor:pointer; border:1px solid #5bc8ff; }
+  #banner { position:absolute; inset:0; background:rgba(12,14,18,.92); display:flex; flex-direction:column; justify-content:center; align-items:center; gap:16px; padding:28px; text-align:center; }
+  #banner[hidden] { display:none; }
+  #btext { margin:0; font-size:15px; line-height:1.7; }
+  #bbtns { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
+  #bbtns button { padding:10px 14px; font-size:14px; }
+  #bbtns button.primary { border-color:var(--yes); }
+  .q { width:min(100%, 660px); margin:12px 0 6px; color:var(--muted); }
+  .btns { width:min(100%, 660px); display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+  .btns2 { grid-template-columns:repeat(2, 1fr); margin-top:8px; }
+  .btns2 button { font-size:14px; padding:10px 6px; }
+  #joint:hover, #edge:hover { border-color:var(--no); }
+  .rule { width:min(100%, 660px); margin-top:6px; color:var(--muted); font-size:12px; }
+  button { border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:8px; padding:12px 6px; font-size:15px; cursor:pointer; }
+  button kbd { color:var(--muted); font-size:12px; margin-left:6px; }
+  #yes:hover { border-color:var(--yes); } #no:hover { border-color:var(--no); }
+  .nav { width:min(100%, 660px); display:flex; justify-content:space-between; margin-top:10px; color:var(--muted); font-size:12px; }
+  .nav button { padding:6px 12px; font-size:13px; }
+  #saved { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header><h1>균열 검수</h1><span id="count"></span></header>
+<div id="bar"><i></i></div>
+<div id="qinfo"></div>
+<div id="stage"><canvas id="cv" width="640" height="640"></canvas><span id="badge"></span><span id="part"></span>
+  <div id="banner" hidden><p id="btext"></p><div id="bbtns"></div></div>
+</div>
+<div class="q">빨간 테두리 <b>안쪽 가운데의 선</b>이 <b>콘크리트 균열</b>인가요? (점검통로·거푸집 이음·모서리·얼룩·분필선이면 "아님")</div>
+<div class="btns">
+  <button id="yes">균열 <kbd>1</kbd></button>
+  <button id="no">아님 · 그 밖 <kbd>2</kbd></button>
+  <button id="skip">모르겠음 <kbd>3</kbd></button>
+</div>
+<div class="btns btns2">
+  <button id="joint">아님 · 곧은 이음·거푸집선 <kbd>4</kbd></button>
+  <button id="edge">아님 · 모서리·경계 <kbd>5</kbd></button>
+</div>
+<div class="rule">수직·수평으로 곧게 뻗은 이음·거푸집선·모서리는 균열이 아님 (교수님 11/17). '아님'을 종류별로 눌러 주면 AI 가 이음·모서리를 따로 배우는 자료가 됩니다 - 얼룩·점검통로·분필선 등은 2</div>
+<div class="nav">
+  <button id="prev">← 이전 <kbd>Backspace</kbd></button>
+  <span>표시 켜기/끄기 <kbd>Space</kbd> · 전체 보기 <kbd>W</kbd> · <span id="saved"></span></span>
+  <button id="next">다음 미판정 →</button>
+</div>
+<script>
+const LABEL = { yes:'균열', no:'아님', skip:'모르겠음' };
+const KIND = { joint:'아님 · 이음·거푸집선', edge:'아님 · 모서리·경계', other:'아님 · 그 밖' };
+const COLOR = { yes:'var(--yes)', no:'var(--no)', skip:'var(--skip)' };
+// kinds = '아님'의 종류 (labels_kind.json, 11/17): labels.json 은 예전처럼 yes/no/skip 만 담고 종류는 따로 저장
+let tiles = [], labels = {}, kinds = {}, kindsOk = true, i = 0, showMask = true, cur = null;
+let whole = false;  // 조각에 다 안 들어가는 균열(tiles.json 의 ctx): W 로 전체 보기 (하늘색 네모 = 확대 조각 자리)
+// 보는 순서 (retrain/queue/<묶음>.json, 11/19): 있으면 그 순서로 보여 주고, 한 몫(block)을 다 보면 다음 몫을 알려 줌.
+// 판정을 보내는 주소는 모두 상대 경로 - 같은 서버가 다른 묶음을 /s/<묶음>/label.html 로 보여 주므로
+let Q = null, bannerOn = false, bannerKeys = [];
+const shownFor = new Set();  // 몫마다 알림은 한 번만 (되돌아가 고쳐도 다시 안 뜨게)
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d'), part = document.getElementById('part');
+
+function load(src) { return new Promise((ok, err) => { const im = new Image(); im.onload = () => ok(im); im.onerror = err; im.src = src; }); }
+
+function queueText() {
+  if (!Q) return '';
+  const t = tiles[i];
+  if (!t || !t.q) return '보는 순서 · 순서 파일 밖의 타일';
+  const same = tiles.filter(x => x.q && x.q.block === t.q.block);
+  return `보는 순서 · ${t.q.label || ''} · 이 몫 ${same.filter(x => labels[x.id]).length}/${same.length}`;
+}
+
+async function show() {
+  const t = tiles[i];
+  whole = false;
+  const [img, mask] = await Promise.all([load(`img/${t.id}.jpg`), load(`mask/${t.id}.png`)]);
+  cur = { id: t.id, img, mask, whole: null };
+  if (t.ctx) load(`ctx/${t.id}.jpg`).then(w => { if (cur.id === t.id) { cur.whole = w; if (whole) draw(); } }).catch(() => {});
+  draw();
+  const st = labels[t.id];
+  const stage = document.getElementById('stage'); stage.className = st || '';
+  const b = document.getElementById('badge');
+  b.style.display = st ? 'block' : 'none'; b.style.background = COLOR[st] || '';
+  b.textContent = (st === 'no' && KIND[kinds[t.id]]) || LABEL[st] || '';
+  const done = Object.keys(labels).length;
+  document.getElementById('count').textContent = `${i + 1} / ${tiles.length} · 판정 ${done}`;
+  document.querySelector('#bar i').style.width = `${done / tiles.length * 100}%`;
+  document.getElementById('qinfo').textContent = queueText();
+}
+
+// 균열에서 GAP px 떨어진 곳에 WIDTH px 테두리: 균열 위를 칠하지 않아 사람이 균열 자체를 그대로 본다
+const GAP = 7, WIDTH = 3;
+
+function distanceFrom(on, W, H) {
+  // 마스크에서의 거리 (3x3 chamfer 두 번 훑기, 원에 가까운 테두리)
+  const d = new Float32Array(W * H), R2 = Math.SQRT2;
+  for (let k = 0; k < W * H; k++) d[k] = on[k] ? 0 : 1e9;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const k = y * W + x; let v = d[k];
+    if (x > 0) v = Math.min(v, d[k - 1] + 1);
+    if (y > 0) {
+      v = Math.min(v, d[k - W] + 1);
+      if (x > 0) v = Math.min(v, d[k - W - 1] + R2);
+      if (x < W - 1) v = Math.min(v, d[k - W + 1] + R2);
+    }
+    d[k] = v;
+  }
+  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
+    const k = y * W + x; let v = d[k];
+    if (x < W - 1) v = Math.min(v, d[k + 1] + 1);
+    if (y < H - 1) {
+      v = Math.min(v, d[k + W] + 1);
+      if (x < W - 1) v = Math.min(v, d[k + W + 1] + R2);
+      if (x > 0) v = Math.min(v, d[k + W - 1] + R2);
+    }
+    d[k] = v;
+  }
+  return d;
+}
+
+function draw() {
+  const t = tiles[i], w = whole && !!cur.whole;
+  part.style.display = t.ctx ? 'block' : 'none';
+  part.textContent = w ? '균열 전체 · W = 확대 조각으로' : '일부만 보임 · W = 균열 전체 보기';
+  if (w) { ctx.drawImage(cur.whole, 0, 0, 640, 640); return; }
+  ctx.drawImage(cur.img, 0, 0, 640, 640);
+  if (!showMask) return;
+  const off = new OffscreenCanvas(640, 640), o = off.getContext('2d');
+  o.drawImage(cur.mask, 0, 0, 640, 640);
+  const d = o.getImageData(0, 0, 640, 640), on = new Uint8Array(640 * 640);
+  for (let k = 0; k < on.length; k++) on[k] = d.data[k * 4] > 127 ? 1 : 0;
+  const dist = distanceFrom(on, 640, 640);
+  for (let k = 0; k < on.length; k++) {
+    const ring = dist[k] > GAP && dist[k] <= GAP + WIDTH;
+    d.data[k * 4] = 255; d.data[k * 4 + 1] = 40; d.data[k * 4 + 2] = 40; d.data[k * 4 + 3] = ring ? 230 : 0;
+  }
+  o.putImageData(d, 0, 0);
+  ctx.drawImage(off, 0, 0);
+}
+
+let saveTimer, saving = Promise.resolve();
+function save() {
+  clearTimeout(saveTimer);
+  saving = new Promise(done => { saveTimer = setTimeout(async () => {
+    const msg = document.getElementById('saved');
+    try {
+      const r = await fetch('labels', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(labels) });
+      if (!r.ok) throw new Error(r.status);
+      msg.textContent = '저장됨 ' + new Date().toLocaleTimeString();
+    } catch { msg.textContent = '저장 실패 - 서버 확인'; done(); return; }
+    // 종류는 따로: 예전 서버(종류 저장 없음)에서도 판정 저장은 그대로 되게
+    try {
+      const r = await fetch('kinds', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(kinds) });
+      if (!r.ok) throw new Error(r.status);
+    } catch { msg.textContent += ' (아님 종류는 저장 못 함 - 검수 화면을 다시 띄우세요)'; }
+    done();
+  }, 150); });
+  return saving;
+}
+
+const blockDone = b => !tiles.some(t => t.q && t.q.block === b && !labels[t.id]);
+
+function mark(v, kind) {
+  if (bannerOn) return;
+  const t = tiles[i];
+  labels[t.id] = v;
+  kinds[t.id] = v === 'no' ? (kind || 'other') : null;  // null = 종류 지움 (아님이 아닌 판정으로 바꿈)
+  save();
+  if (Q && t.q && !shownFor.has(t.q.block) && blockDone(t.q.block)) { showBanner(t.q); return; }  // 이 몫을 다 봄
+  if (i < tiles.length - 1) { i++; show(); } else show();
+}
+function nextOpen() { const j = tiles.findIndex((t, k) => k > i && !labels[t.id]); i = j >= 0 ? j : tiles.findIndex(t => !labels[t.id]); if (i < 0) i = tiles.length - 1; show(); }
+
+// ---- 한 몫을 다 봤을 때 알림: 다음 몫(이 묶음 / 다른 묶음), 차수를 다 봤으면 학습·평가
+function closeBanner() { bannerOn = false; bannerKeys = []; document.getElementById('banner').hidden = true; }
+function showBanner(q) {
+  shownFor.add(q.block);
+  const others = (Q.others || []).slice().sort((a, b) => a.block - b.block);
+  const leftHere = r => tiles.filter(t => t.q && t.q.round <= r && !labels[t.id]).length;
+  const leftOther = r => others.reduce((s, o) => s + Object.entries(o.rounds || {}).reduce((a, [k, n]) => a + (+k <= r ? n : 0), 0), 0);
+  const nextHere = tiles.find(t => t.q && !labels[t.id]);  // tiles 는 몫 순서라 첫 미판정 = 이 묶음의 다음 몫
+  const nextOther = others[0];
+  const goOther = nextOther && (!nextHere || nextOther.block < nextHere.q.block);
+  let text = `<b>${q.label || '이'}</b> 몫을 다 봤습니다.`;
+  const btns = [];
+  if (goOther) {
+    text += `<br>다음 몫(${nextOther.label || ''})은 다른 묶음 <b>${nextOther.set}</b> 에 있습니다.`;
+    btns.push(['그 묶음으로 →', async () => { await saving; location.href = `/s/${encodeURIComponent(nextOther.set)}/label_old.html`; }, true]);
+  } else if (nextHere) {
+    text += `<br>다음 몫: ${nextHere.q.label || ''}`;
+    btns.push(['다음 몫 계속 →', () => { closeBanner(); i = tiles.indexOf(nextHere); show(); }, true]);
+  } else {
+    text += '<br>보는 순서에 남은 타일이 없습니다.';
+  }
+  if (q.round != null && leftHere(q.round) + leftOther(q.round) === 0) {
+    text += `<br><br><b>${q.round}차를 모두 봤습니다.</b> 이 판정으로 AI 를 다시 학습·평가할 차례입니다 (GPU 3~20분).`;
+    if (Q.train) btns.push(['지금 학습·평가 시작', startTrain, false]);
+    else text += '<br>검은 창을 닫고 <b>재학습_3_학습평가.bat</b> 을 실행하세요.';
+  }
+  btns.push(['이 자리에 머물기', () => { closeBanner(); show(); }, false]);
+  document.getElementById('btext').innerHTML = text;
+  const box = document.getElementById('bbtns'); box.innerHTML = '';
+  bannerKeys = btns.filter(b => b[2]).map(b => b[1]);  // Enter = 다음 몫 (학습 시작은 단추로만)
+  for (const [name, fn, primary] of btns) {
+    const el = document.createElement('button'); el.textContent = name + (primary ? ' (Enter)' : '');
+    if (primary) el.className = 'primary';
+    el.onclick = fn; box.appendChild(el);
+  }
+  bannerOn = true; document.getElementById('banner').hidden = false;
+  show();
+}
+async function startTrain() {
+  const t = document.getElementById('btext'), box = document.getElementById('bbtns');
+  await saving;  // 마지막 판정을 저장한 뒤에 (학습이 시작되면 이 서버는 멈춤)
+  try {
+    const r = await fetch('train', { method:'POST' });
+    if (!r.ok) throw new Error(r.status);
+    t.innerHTML = '학습·평가를 시작했습니다 (GPU 3~20분). 진행은 검은 창에서 보입니다.<br>이 화면은 닫아도 됩니다 - 학습 중에는 판정이 저장되지 않습니다.';
+    box.innerHTML = ''; bannerKeys = [];
+  } catch { t.innerHTML += '<br>학습을 시작하지 못했습니다 - 검은 창을 닫고 재학습_3_학습평가.bat 을 실행하세요.'; }
+}
+
+document.getElementById('yes').onclick = () => mark('yes');
+document.getElementById('no').onclick = () => mark('no', 'other');
+document.getElementById('skip').onclick = () => mark('skip');
+document.getElementById('joint').onclick = () => mark('no', 'joint');
+document.getElementById('edge').onclick = () => mark('no', 'edge');
+document.getElementById('prev').onclick = () => { closeBanner(); if (i > 0) { i--; show(); } };
+document.getElementById('next').onclick = () => { closeBanner(); nextOpen(); };
+addEventListener('keydown', e => {
+  if (bannerOn) {  // 알림이 떠 있으면 판정 키는 막음 (같은 타일을 실수로 다시 판정하지 않게)
+    if (e.key === 'Enter' && bannerKeys[0]) { e.preventDefault(); bannerKeys[0](); }
+    else if (e.key === 'Escape') { closeBanner(); show(); }
+    return;
+  }
+  if (e.key === '1') mark('yes');
+  else if (e.key === '2') mark('no', 'other');
+  else if (e.key === '3') mark('skip');
+  else if (e.key === '4') mark('no', 'joint');
+  else if (e.key === '5') mark('no', 'edge');
+  else if (e.key === 'Backspace' || e.key === 'ArrowLeft') { e.preventDefault(); if (i > 0) { i--; show(); } }
+  else if (e.key === 'ArrowRight') { if (i < tiles.length - 1) { i++; show(); } }
+  else if (e.key === ' ') { e.preventDefault(); showMask = !showMask; draw(); }
+  else if (e.code === 'KeyW') { whole = !whole; draw(); }  // 한글 입력 상태(ㅈ)에서도
+});
+part.onclick = () => { whole = !whole; draw(); };
+
+async function loadQueue() {
+  try { const r = await fetch('queue'); Q = r.ok ? await r.json() : null; } catch { Q = null; }
+  if (!Q || !Array.isArray(Q.items) || !Q.items.length) { Q = null; return; }
+  const pos = new Map(Q.items.map((it, k) => [it.id, k])), meta = new Map(Q.items.map(it => [it.id, it]));
+  // 순서 파일에 있는 타일을 그 순서로 앞에, 나머지는 원래 순서로 뒤에
+  tiles = tiles.map((t, k) => [pos.has(t.id) ? pos.get(t.id) : Q.items.length + k, { ...t, q: meta.get(t.id) || null }])
+               .sort((a, b) => a[0] - b[0]).map(x => x[1]);
+}
+
+(async () => {
+  tiles = await (await fetch('tiles.json')).json();
+  labels = await (await fetch('labels')).json();
+  try { kinds = await (await fetch('kinds')).json(); } catch { kinds = {}; kindsOk = false; }
+  try {
+    const set = await (await fetch('set.json')).json();
+    document.querySelector('h1').textContent = `균열 검수 · ${set.name}`;
+  } catch {}
+  await loadQueue();
+  i = Math.max(0, tiles.findIndex(t => !labels[t.id]));
+  show();
+})();
+</script>
+</body>
+</html>

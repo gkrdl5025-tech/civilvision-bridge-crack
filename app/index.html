@@ -1,0 +1,934 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>후천교 균열 점검</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* 토목 현장의 색: 틀은 구조용 강재(짙은 강철색), 작업 화면은 모눈 도면지,
+     실행 버튼은 안전 노랑, 데이터는 청사진 파랑. 빨강 = 균열, 호박색 = 검토필요 (외관조사망도와 같은 약속). */
+  :root {
+    --steel:#1E2830; --steel-2:#2A3640; --steel-line:#36434E; --steel-ink:#C7D0D7; --steel-muted:#8E9AA4;
+    --ground:#1E2830; --surface:#FCFCFA; --raised:#F2F3EF; --active:#2E3B46;
+    --border:#D8DBD5; --rule:#E6E8E3; --control:#B9BEB7; --grid:rgba(31,95,168,.035);
+    --text:#14191D; --muted:#56606A; --faint:#68717A;
+    --primary:#1E2830; --safety:#F5B800; --safety-ink:#1A1A12;
+    --accent:#1F5FA8; --accent-soft:#E4EDF8;
+    --crack:#C4242A; --review:#A15F06;
+    --pill-ok-bg:#DFF1E4; --pill-ok-ink:#0E4A2A; --pill-bad-bg:#FBE7E4; --pill-bad-ink:#831C1E;
+    --pill-warn-bg:#FFF1CC; --pill-warn-ink:#6E4A00; --pill-neutral-bg:#E7E9E4; --pill-neutral-ink:#3A4148;
+    --r-sheet:14px; --r-card:12px; --r-ctl:8px; --gap:20px; --pad:40px;
+    --font:Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    --mono:"IBM Plex Mono", "D2Coding", Consolas, monospace;
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; }
+  body { font:14px/1.55 var(--font); letter-spacing:-.005em; color:var(--text); background:var(--ground); display:grid;
+    grid-template-columns:228px minmax(0,1fr); grid-template-rows:48px minmax(0,1fr); -webkit-font-smoothing:antialiased; }
+  button, input, select { font:inherit; color:inherit; }
+  button { cursor:pointer; }
+  a { color:inherit; text-decoration:none; }
+  .num, .kv b, td.n, .mono { font-variant-numeric:tabular-nums; }
+  .mono { font-family:var(--mono); letter-spacing:-.01em; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  svg.i { width:16px; height:16px; flex:none; }
+
+  /* ---------- 틀 ---------- */
+  #side { grid-row:1 / 3; display:flex; flex-direction:column; padding:12px 10px 12px; min-height:0; }
+  .brand { display:flex; align-items:center; gap:10px; padding:2px 8px 18px; }
+  .brand b { display:block; font-weight:600; font-size:14.5px; letter-spacing:-.2px; color:#fff; }
+  .brand small { display:block; color:var(--steel-muted); font-size:12px; margin-top:-1px; }
+  #side, #top { color:var(--steel-ink); }
+  nav { display:flex; flex-direction:column; gap:2px; }
+  nav button { display:flex; align-items:center; gap:10px; width:100%; height:36px; padding:0 10px; border:0; border-radius:var(--r-ctl);
+    background:transparent; color:var(--steel-ink); text-align:left; position:relative; }
+  nav button svg { color:var(--steel-muted); }
+  nav button:hover { background:var(--steel-2); color:#fff; }
+  nav button.on { background:var(--active); color:#fff; font-weight:500; }
+  nav button.on::before { content:""; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:0 2px 2px 0; background:var(--safety); }
+  nav button.on svg { color:var(--safety); }
+  nav .count { margin-left:auto; min-width:20px; height:20px; padding:0 6px; border-radius:3px; background:var(--safety); color:var(--safety-ink);
+    font-size:11.5px; font-weight:600; display:grid; place-items:center; }
+  .model { margin-top:auto; padding:12px; border-radius:var(--r-card); background:var(--steel-2); border:1px solid var(--steel-line); font-size:12px; color:var(--steel-muted); }
+  .model b.n { display:block; color:#fff; font-size:13px; font-weight:500; margin:2px 0 8px; line-height:1.35; }
+  .model .m { display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; border-top:1px solid var(--steel-line); padding-top:8px; }
+  .model .m span b { display:block; color:#fff; font-size:17px; font-weight:500; font-family:var(--mono); }
+  .model .err { color:#F2A29E; }
+
+  #top { display:flex; align-items:center; gap:16px; padding:0 20px 0 4px; min-width:0; }
+  .crumb { display:flex; align-items:center; gap:6px; min-width:0; color:var(--steel-muted); font-size:13.5px; }
+  .crumb button { border:0; background:none; padding:4px 6px; border-radius:var(--r-ctl); color:var(--steel-muted); }
+  .crumb button:hover { background:var(--steel-2); color:#fff; }
+  .crumb .sep { color:#56636E; }
+  .crumb b { font-weight:500; color:#fff; padding:0 6px; white-space:nowrap; }
+  .topr { margin-left:auto; display:flex; align-items:center; gap:14px; color:var(--steel-muted); font-size:12.5px; white-space:nowrap; font-family:var(--mono); }
+  .topr .live { display:inline-flex; align-items:center; gap:6px; }
+  .topr .dot { width:7px; height:7px; border-radius:50%; background:#4CC27F; }
+  .topr .dot.off { background:#F26A63; }
+  .topr .busy { display:inline-flex; align-items:center; gap:6px; border:0; background:var(--steel-2); color:#fff; padding:4px 10px; border-radius:var(--r-ctl); font-family:var(--font); }
+  .topr .busy:hover { background:var(--active); }
+  .topr .busy i { width:7px; height:7px; border-radius:50%; background:var(--safety); animation:pulse 1.4s infinite; }
+  .topr .roots { display:inline-flex; align-items:center; gap:6px; font-family:var(--font); }
+  .topr .roots select { font:inherit; font-size:12.5px; padding:3px 6px; border-radius:var(--r-ctl); border:1px solid var(--border); background:var(--surface); color:inherit; }
+  #menu { display:none; color:var(--steel-ink); }
+
+  /* 작업 화면 = 모눈 도면지 (5 mm 칸처럼 20px 모눈) */
+  main { grid-column:2; background-color:var(--surface); border-radius:var(--r-sheet); margin:0 8px 8px 0; overflow:auto; min-height:0;
+    background-image:linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size:20px 20px; background-position:-1px -1px; }
+  .wrap { max-width:1360px; padding:22px var(--pad) 56px; }
+
+  /* ---------- 공통 ---------- */
+  .titlerow { display:flex; align-items:flex-end; gap:16px; margin-bottom:32px; }
+  .titlerow h1 { font-size:34px; font-weight:700; letter-spacing:-.03em; margin:0; line-height:1.15; }
+  .titlerow h1.mono { font-size:32px; font-weight:500; letter-spacing:-.04em; }
+  .titlerow .sub { margin:8px 0 0; color:var(--muted); font-size:15px; }
+  .titlerow .sub b { color:var(--text); font-weight:600; }
+  .titlerow .act { margin-left:auto; display:flex; gap:8px; flex:none; align-items:center; }
+  .path { font-family:var(--mono); font-size:12.5px; color:var(--muted); word-break:break-all; }
+  h2 { font-size:21px; font-weight:700; margin:0; letter-spacing:-.025em; }
+  h3 { font-size:17px; font-weight:700; margin:0 0 16px; letter-spacing:-.02em; }
+  .sechead { display:flex; align-items:baseline; gap:10px; margin:52px 0 18px; }
+  .sechead .meta { margin-left:auto; }
+  .meta, .legend { color:var(--muted); font-size:13px; }
+  p { margin:0; }
+
+  .btn { height:34px; border:1px solid var(--control); background:var(--surface); color:var(--text); padding:0 12px; border-radius:var(--r-ctl);
+    font-weight:500; font-size:13.5px; display:inline-flex; align-items:center; gap:7px; white-space:nowrap; transition:background .12s, border-color .12s; }
+  .btn:hover { background:var(--raised); border-color:#B3B3AE; }
+  .btn:active { transform:translateY(1px); }
+  .btn.pri { background:var(--safety); border-color:#D9A300; color:var(--safety-ink); font-weight:600; }
+  .btn.pri:hover { background:#FFC61A; border-color:#C99700; }
+  .btn.quiet { border-color:transparent; background:transparent; color:var(--muted); }
+  .btn.quiet:hover { background:var(--raised); color:var(--text); }
+  .btn.lg { height:44px; padding:0 22px; font-size:15px; }
+  .btn:disabled { opacity:.45; cursor:not-allowed; transform:none; }
+  .btn svg { width:15px; height:15px; }
+
+  .panel { background:var(--surface); border:1px solid var(--border); border-radius:var(--r-card); }
+  .sec { padding:24px 26px; }
+  .sec + .sec { margin-top:var(--gap); }
+
+  .pill { display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 8px; border-radius:4px; font-size:12px; font-weight:500;
+    white-space:nowrap; flex:none; background:var(--pill-neutral-bg); color:var(--pill-neutral-ink); }
+  .pill.ok { background:var(--pill-ok-bg); color:var(--pill-ok-ink); }
+  .pill.bad { background:var(--pill-bad-bg); color:var(--pill-bad-ink); }
+  .pill.warn { background:var(--pill-warn-bg); color:var(--pill-warn-ink); }
+  .pill.run { background:var(--accent-soft); color:#0F4553; }
+  .pill.run::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--accent); animation:pulse 1.4s infinite; }
+
+  .notice { padding:10px 14px; border-radius:var(--r-card); background:#FFFBEB; border:1px solid #F3E2A6; color:#6B4A0A; font-size:13px; }
+  .notice.bad { background:var(--pill-bad-bg); border-color:#F6CBC5; color:var(--pill-bad-ink); }
+  .notice b { font-weight:600; }
+  .notice .pill { margin-right:6px; }
+
+  /* 지표: 한 판을 1px 로 나눔 */
+  .kpis { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); }
+  .kpis > div { padding:22px 26px 24px; border-left:1px solid var(--border); min-width:0; }
+  .kpis > div:first-child { border-left:0; }
+  .kpis span { display:block; color:var(--muted); font-size:13px; font-weight:500; }
+  .kpis b { display:block; font-size:44px; font-weight:700; letter-spacing:-.04em; line-height:1.1; margin-top:10px; font-variant-numeric:tabular-nums; }
+  .kpis b small { font-size:18px; font-weight:500; color:var(--muted); margin-left:4px; letter-spacing:0; }
+  .kpis em { display:block; font-style:normal; color:var(--faint); font-size:12.5px; margin-top:8px; }
+  .c-crack { color:var(--crack) !important; } .c-review { color:var(--review) !important; } .c-muted { color:var(--muted) !important; }
+
+  @keyframes pulse { 50% { opacity:.35; } }
+
+  /* ---------- 분석 결과 ---------- */
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(380px, 1fr)); gap:var(--gap); }
+  .el { border:1px solid var(--border); border-radius:var(--r-card); overflow:hidden; cursor:pointer; display:flex; flex-direction:column;
+    transition:border-color .12s; background:var(--surface); }
+  .el:hover { border-color:#BDBDB8; }
+  .el:hover .thumb { filter:none; }
+  .el .thumb { height:168px; background:#DADAD5 center/cover no-repeat; position:relative; filter:saturate(.85); transition:filter .2s; }
+  .el .thumb.none { background:var(--raised); display:grid; place-items:center; color:var(--faint); font-size:12.5px; }
+  .el .thumb .pill { position:absolute; right:10px; top:10px; }
+  .el .body { padding:20px 22px 20px; display:flex; flex-direction:column; gap:18px; flex:1; }
+  .elhead { display:flex; align-items:baseline; gap:10px; }
+  .elhead b { font-family:var(--mono); font-weight:500; font-size:22px; letter-spacing:-.04em; }
+  .elhead .meta { margin-left:auto; }
+  .elnums { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); border-top:1px solid var(--rule); border-bottom:1px solid var(--rule); }
+  .elnums div { padding:12px 0 13px 14px; border-left:1px solid var(--rule); }
+  .elnums div:first-child { border-left:0; padding-left:0; }
+  .elnums b { display:block; font-size:26px; font-weight:700; letter-spacing:-.035em; font-variant-numeric:tabular-nums; line-height:1.2; }
+  .elnums b small { font-size:12px; color:var(--muted); margin-left:2px; }
+  .elnums span { color:var(--faint); font-size:12px; display:block; margin-top:3px; }
+  .elfaces { display:grid; grid-template-columns:auto 1fr; gap:18px; align-items:center; }
+  .toplist { display:flex; flex-direction:column; gap:7px; font-size:13px; }
+  .toplist div { display:grid; grid-template-columns:62px 1fr 34px; align-items:center; gap:10px; }
+  .toplist i { display:block; height:4px; border-radius:2px; background:var(--accent); }
+  .toplist .tr { height:4px; border-radius:2px; background:var(--rule); }
+  .toplist b { font-weight:400; text-align:right; font-variant-numeric:tabular-nums; }
+  .toplist .more { color:var(--muted); font-size:12px; display:block; }
+  .elfoot { margin-top:auto; display:flex; flex-direction:column; gap:7px; }
+  .elfoot .meta { display:flex; justify-content:space-between; }
+  .pipe { display:grid; grid-template-columns:repeat(10, 1fr); gap:3px; }
+  .pipe span { height:4px; border-radius:1px; background:#E3E3DF; }
+  .pipe span.done, .pipe span.skip { background:var(--steel-2); }
+  .pipe span.running { background:repeating-linear-gradient(135deg, var(--safety) 0 4px, var(--steel) 4px 8px); animation:pulse 1.2s infinite; }
+  .pipe span.failed { background:var(--crack); }
+  .empty { padding:44px 24px; text-align:center; color:var(--muted); border:1px dashed var(--control); border-radius:var(--r-card); background:var(--surface); }
+  .empty b { display:block; color:var(--text); font-size:15px; font-weight:500; margin-bottom:4px; }
+  .empty .btn { margin-top:14px; }
+
+  svg.compass { flex:none; display:block; }
+  svg.compass text { font:500 10.5px var(--font); fill:var(--muted); }
+
+
+  /* ---------- 교량 개요 ---------- */
+  .reg { padding:6px 24px 4px; overflow-x:auto; }
+  .reg table.res td { height:68px; }
+  .reg table.res th { height:42px; }
+  .reg td.th { width:84px; padding-right:4px; }
+  .reg td.th img, .reg td.th span { display:block; width:72px; height:48px; object-fit:cover; border-radius:6px; background:var(--raised); }
+  .reg td b.mono { white-space:nowrap; font-size:16px; font-weight:500; letter-spacing:-.03em; }
+  .reg .sub2 { display:block; color:var(--faint); font-size:12px; margin-top:2px; }
+  .reg td.n { font-size:16px; } .reg td.n small { color:var(--muted); font-size:12px; }
+  .reg td.strong { font-weight:700; color:var(--crack); font-size:18px; }
+  .reg .stg-col { width:170px; } .reg .stg-col .pipe { margin-top:4px; }
+  .reg tr.go { cursor:pointer; transition:background .12s; }
+  .reg tr.go:hover td { background:var(--raised); }
+  .reg tr.go:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+  .reg td.chev { width:28px; color:var(--faint); }
+  .reg tr.tot td { height:52px; background:transparent; }
+  .reg tr.tot td.n { font-weight:600; }
+  .hero { display:grid; grid-template-columns:minmax(0,1.85fr) minmax(300px,1fr); gap:var(--gap); }
+  .hero2 { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:var(--gap); margin-top:var(--gap); align-items:start; }
+  .drawing { padding:18px 20px 20px; display:flex; flex-direction:column; }
+  .drawing .toolbar { margin-bottom:12px; }
+  .drawing .sheet { display:flex; flex:1; align-items:center; background:#fff; border:1px solid var(--border); border-radius:6px; overflow:hidden; }
+  .drawing .sheet img { display:block; width:100%; aspect-ratio:2150 / 1519; object-fit:contain; transition:transform .4s ease; }
+  .drawing .sheet:hover img { transform:scale(1.015); }
+  .funnel { padding:22px 24px 24px; display:flex; flex-direction:column; }
+  .fn { padding:12px 0 13px; border-top:1px solid var(--rule); }
+  .fn:first-of-type { border-top:0; padding-top:0; }
+  .fl { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+  .fl span { color:var(--muted); font-size:13.5px; font-weight:500; }
+  .fl b { font-size:24px; font-weight:700; letter-spacing:-.035em; }
+  .fl b small { font-size:13px; font-weight:500; color:var(--muted); margin-left:3px; letter-spacing:0; }
+  .fbar { height:6px; border-radius:3px; background:var(--rule); margin:6px 0 5px; overflow:hidden; }
+  .fbar i { display:block; height:100%; border-radius:3px; background:var(--steel-2); }
+  .fn p { color:var(--faint); font-size:12px; }
+  .fn.last .fl span { color:var(--text); font-weight:700; }
+  .fn.last .fl b { font-size:40px; color:var(--crack); }
+  .fn.last .fbar i { background:var(--crack); }
+  svg.hist { display:block; width:100%; height:auto; margin-top:6px; }
+  svg.hist text { font:11.5px var(--font); fill:var(--muted); font-variant-numeric:tabular-nums; }
+  svg.hist text.ref { fill:var(--text); font-weight:600; font-size:12px; }
+  .keys { display:flex; gap:14px; margin-left:auto; color:var(--muted); font-size:12.5px; }
+  .keys i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:6px; vertical-align:-1px; }
+  .longest { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px; }
+  .lc { position:relative; display:block; border-radius:8px; overflow:hidden; background:var(--steel); aspect-ratio:1; }
+  .lc img { width:100%; height:100%; object-fit:cover; display:block; opacity:.92; transition:transform .3s ease, opacity .2s; }
+  .lc:hover img { transform:scale(1.06); opacity:1; }
+  .lc .rk { position:absolute; left:8px; top:8px; min-width:22px; height:22px; padding:0 6px; border-radius:4px; background:var(--safety); color:var(--safety-ink);
+    font-size:12px; font-weight:700; display:grid; place-items:center; }
+  .lc div { position:absolute; left:0; right:0; bottom:0; padding:22px 9px 8px; background:linear-gradient(transparent, rgba(14,19,24,.88)); color:#fff; line-height:1.3; }
+  .lc b { display:block; font-size:18px; font-weight:700; letter-spacing:-.03em; }
+  .lc b small { font-size:11px; font-weight:500; opacity:.8; }
+  .lc span { display:block; font-size:11px; opacity:.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* ---------- 부재 상세 ---------- */
+  .stagerow { display:grid; grid-template-columns:repeat(10, minmax(0,1fr)); gap:6px; }
+  .stg { font-size:12px; color:var(--faint); min-width:0; }
+  .stg i { display:block; height:4px; border-radius:1px; background:#E3E3DF; margin-bottom:7px; }
+  .stg span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .stg.done, .stg.skip { color:var(--text); } .stg.done i, .stg.skip i { background:var(--steel-2); }
+  .stg.running { color:var(--text); font-weight:600; } .stg.running i { height:6px; margin-bottom:5px; background:repeating-linear-gradient(135deg, var(--safety) 0 5px, var(--steel) 5px 10px); animation:pulse 1.2s infinite; }
+  .stg.failed { color:var(--crack); } .stg.failed i { background:var(--crack); }
+  /* 표제란: 도면 오른쪽 아래 칸처럼 굵은 테두리 안을 가는 선으로 나눔 */
+  .tblock { display:grid; grid-template-columns:1.3fr 1fr .8fr 1fr 1fr; border:2px solid var(--steel); background:var(--surface); margin-bottom:var(--gap); }
+  .tblock > div { padding:10px 16px 12px; border-left:1px solid var(--border); min-width:0; }
+  .tblock > div:first-child { border-left:0; }
+  .tblock .wide { grid-column:1 / -1; border-left:0; border-top:1px solid var(--border); display:flex; gap:14px; align-items:baseline; }
+  .tblock span { display:block; color:var(--muted); font-size:11.5px; }
+  .tblock .wide span { flex:none; }
+  .tblock b { display:block; font-weight:600; font-size:18px; letter-spacing:-.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tblock b i { font-style:normal; color:var(--muted); font-size:12.5px; margin-left:4px; }
+  .tblock b small { font-size:12px; color:var(--muted); margin-left:3px; }
+  .tblock .wide b { font-size:12.5px; font-weight:400; white-space:normal; }
+  .stephead { display:flex; align-items:baseline; gap:10px; margin-bottom:12px; }
+  .stephead .meta { margin-left:auto; }
+  .files { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; align-items:center; }
+  .files .lbl { color:var(--muted); font-size:12.5px; margin-right:4px; }
+  .tabs { display:flex; gap:28px; border-bottom:1px solid var(--border); margin:40px 0 28px; overflow-x:auto; scrollbar-width:none; }
+  .tabs button { border:0; background:transparent; padding:8px 0 12px; color:var(--muted); font-weight:500; font-size:15px; border-bottom:2px solid transparent;
+    margin-bottom:-1px; white-space:nowrap; display:inline-flex; align-items:center; gap:6px; }
+  .tabs button:hover { color:var(--text); }
+  .tabs button.on { color:var(--text); border-color:var(--safety); border-bottom-width:3px; font-weight:600; }
+  .tabs .cnt { font-size:11.5px; font-weight:500; background:var(--pill-warn-bg); color:var(--pill-warn-ink); border-radius:4px; padding:0 6px; line-height:18px; }
+  .two { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); gap:var(--gap); align-items:start; }
+  .stick { display:flex; flex-direction:column; gap:var(--gap); } .stick > * { margin:0 !important; }
+  .two .kpis > div { padding:18px 20px 20px; } .two .kpis b { font-size:32px; } .two .kpis b small { font-size:15px; }
+  .facewrap { display:grid; grid-template-columns:auto 1fr; gap:24px; align-items:center; }
+  .bars .row { display:grid; grid-template-columns:72px 1fr 44px; align-items:center; gap:12px; height:30px; font-size:13.5px; }
+  .bars .bar { height:6px; border-radius:2px; background:var(--rule); overflow:hidden; } .bars .bar i { display:block; height:100%; background:var(--accent); }
+  .bars .row b { text-align:right; font-weight:600; font-variant-numeric:tabular-nums; }
+  .kv { margin:0; padding:0; list-style:none; }
+  .kv li { padding:8px 0; border-top:1px solid var(--rule); color:#35383A; font-size:13.5px; }
+  .kv li:first-child { border-top:0; padding-top:0; }
+  .mapimg { width:100%; border-radius:6px; display:block; background:var(--raised); }
+  .shots { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px,1fr)); gap:14px; }
+  .shot { display:block; border:1px solid var(--border); border-radius:var(--r-card); overflow:hidden; transition:border-color .12s; }
+  .shot:hover { border-color:#BDBDB8; }
+  .shot img { width:100%; aspect-ratio:1; object-fit:cover; display:block; background:var(--raised); }
+  .shot div { padding:8px 10px 10px; font-size:12px; color:var(--muted); line-height:1.45; }
+  .shot div b { display:block; font-family:var(--mono); font-weight:500; font-size:12.5px; color:var(--text); }
+  .shot .pill { height:18px; font-size:11px; margin-top:4px; }
+  .seg { display:inline-flex; padding:2px; border-radius:var(--r-ctl); background:var(--raised); border:1px solid var(--border); }
+  .seg button { white-space:nowrap; border:0; background:transparent; height:26px; padding:0 12px; border-radius:4px; color:var(--muted); font-size:13px; font-weight:500; }
+  .seg button.on { background:var(--surface); color:var(--text); box-shadow:0 0 0 1px var(--border); }
+  .toolbar { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+  .toolbar .meta { margin-left:auto; }
+  iframe.viewer { width:100%; height:72vh; border:0; border-radius:var(--r-card); background:#15171A; display:block; }
+  .needs .n { display:grid; grid-template-columns:180px 1fr; gap:4px 20px; padding:14px 0; border-top:1px solid var(--rule); }
+  .needs .n:first-child { border-top:0; padding-top:0; }
+  .needs .n b { grid-row:span 2; font-weight:500; }
+  .needs .n .how { color:var(--review); font-size:13px; }
+  .fields { display:flex; gap:20px; flex-wrap:wrap; align-items:flex-end; }
+  .field { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:500; }
+  .field span { font-weight:400; color:var(--muted); }
+  input[type=text], input[type=number], select { height:32px; border:1px solid var(--control); border-radius:var(--r-ctl); padding:0 10px; background:var(--surface); min-width:0; }
+  input[type=text]:hover, input[type=number]:hover, select:hover { border-color:#AEAEA9; }
+  input:focus, select:focus { outline:2px solid var(--accent); outline-offset:-1px; border-color:var(--accent); }
+  input::placeholder { color:var(--faint); }
+  label.chk { display:inline-flex; gap:8px; align-items:center; color:#35383A; cursor:pointer; }
+  input[type=checkbox] { width:16px; height:16px; accent-color:var(--primary); margin:0; }
+
+  table.res { width:100%; border-collapse:collapse; font-size:13.5px; }
+  table.res th, table.res td { padding:0 10px; height:40px; text-align:left; border-top:1px solid var(--rule); }
+  table.res th { color:var(--muted); font-weight:400; font-size:12.5px; height:34px; border-top:0; }
+  table.res th:first-child, table.res td:first-child { padding-left:0; }
+  table.res th:last-child, table.res td:last-child { padding-right:0; }
+  table.res .n { text-align:right; font-variant-numeric:tabular-nums; }
+  table.res tr.tot td { font-weight:600; border-top:1px solid var(--border); }
+  table.res tr.pick td { background:var(--accent-soft); font-weight:500; }
+  table.res tr.pick td:first-child { box-shadow:inset 3px 0 0 var(--accent); padding-left:10px; }
+  table.res a { font-family:var(--mono); font-size:12.5px; color:var(--accent); }
+  table.res a:hover { text-decoration:underline; }
+
+  /* ---------- 새 분석 (설정형: 왼쪽 설명, 오른쪽 입력) ---------- */
+  .form { max-width:980px; }
+  .frow { display:grid; grid-template-columns:280px minmax(0,1fr); gap:40px; padding:30px 0; border-top:1px solid var(--rule); }
+  .frow:first-child { border-top:0; padding-top:4px; }
+  .frow h2 { margin-bottom:6px; font-size:17px; }
+  .frow .d { color:var(--muted); font-size:13px; }
+  .found { margin-top:14px; border:1px solid var(--border); border-radius:var(--r-card); background:var(--surface); }
+  .found div { display:grid; grid-template-columns:minmax(150px,auto) 1fr auto; gap:14px; align-items:center; padding:0 14px; height:42px; border-top:1px solid var(--rule); font-size:13.5px; }
+  .found div:first-child { border-top:0; }
+  .found .mono { font-weight:500; }
+  .found .num { color:var(--muted); }
+  .found .est { background:var(--raised); color:var(--muted); font-size:12.5px; display:block; height:auto; padding:9px 14px; border-radius:0 0 var(--r-card) var(--r-card); }
+  .pathbox { margin-top:12px; padding:9px 12px; background:var(--raised); border-radius:var(--r-ctl); }
+  .pathbox.bad { background:var(--pill-bad-bg); color:var(--pill-bad-ink); font-family:var(--font); font-size:13px; }
+  .submit { display:flex; gap:16px; align-items:center; padding:22px 0 0; border-top:1px solid var(--border); }
+
+  /* ---------- 정확도 올리기 ---------- */
+  .three { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:var(--gap); margin-top:var(--gap); align-items:start; }
+  .three .wide { grid-column:1 / -1; }
+  .three .panel { padding:24px 26px 26px; display:flex; flex-direction:column; gap:14px; }
+  .three .panel > p { color:var(--muted); font-size:13.5px; margin-top:-6px; }
+  .ctrlrow { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .set { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 12px; align-items:center; padding:12px 0; border-top:1px solid var(--rule); font-size:13px; }
+  .set:first-of-type { border-top:0; padding-top:0; }
+  .set .nm { font-family:var(--mono); font-size:12.5px; font-weight:500; word-break:break-all; }
+  .prog { display:grid; grid-template-columns:1fr auto; gap:10px; align-items:center; grid-column:1 / -1; }
+  .prog .tr { height:4px; border-radius:2px; background:var(--rule); overflow:hidden; } .prog .tr i { display:block; height:100%; background:var(--accent); }
+  .prog .num { font-size:12px; color:var(--muted); }
+
+  /* ---------- 작업 ---------- */
+  .jobs { border:1px solid var(--border); border-radius:var(--r-card); background:var(--surface); }
+  .job { padding:20px 24px; border-top:1px solid var(--rule); }
+  .job:first-child { border-top:0; }
+  .job .top { display:flex; align-items:center; gap:12px; min-height:32px; }
+  .job .top b { font-size:15px; font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .job .top .t { color:var(--muted); font-size:12.5px; margin-left:auto; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .job .pill { width:56px; justify-content:center; }
+  .job .pill.run { width:auto; }
+  .job pre { margin:10px 0 0; background:#15171A; color:#C9CDD1; padding:12px 14px; border-radius:var(--r-ctl); font:12px/1.55 var(--mono);
+    max-height:280px; overflow:auto; white-space:pre-wrap; }
+  .job .el-prog { margin:14px 0 0 68px; display:flex; flex-direction:column; gap:14px; }
+  .job .el-prog > div > b { display:flex; align-items:center; gap:8px; margin-bottom:8px; font-family:var(--mono); font-weight:500; font-size:13px; }
+  .job details { margin-left:68px; }
+  details summary { cursor:pointer; color:var(--muted); font-size:12.5px; margin-top:8px; width:max-content; }
+  details summary:hover { color:var(--text); }
+
+  .toast { position:fixed; right:20px; bottom:20px; background:var(--primary); color:#fff; padding:11px 16px; border-radius:var(--r-card); font-size:13.5px;
+    box-shadow:0 6px 20px rgba(0,0,0,.18); opacity:0; transform:translateY(6px); transition:.18s; pointer-events:none; z-index:20; }
+  .toast.on { opacity:1; transform:none; }
+
+  /* ---------- 좁은 화면: 틀이 사라지고 시트가 화면이 됨 ---------- */
+  @media (max-width:1100px) {
+    .two, .three, .hero, .hero2 { grid-template-columns:minmax(0,1fr); }
+    .stagerow { grid-template-columns:repeat(5, minmax(0,1fr)); row-gap:12px; }
+    .frow { grid-template-columns:1fr; gap:12px; }
+  }
+  @media (max-width:860px) {
+    body { grid-template-columns:minmax(0,1fr); }
+    #side { position:fixed; inset:48px 0 0 0; z-index:10; background:var(--ground); padding:12px 16px; display:none; }
+    body.navopen #side { display:flex; }
+    #side .brand { display:none; }
+    nav button { height:44px; font-size:15px; }
+    #menu { display:grid; place-items:center; width:36px; height:36px; border:0; background:none; border-radius:var(--r-ctl); margin-left:-6px; }
+    #menu:hover { background:#EAEAE6; }
+    #top { grid-column:1; padding:0 16px; gap:8px; }
+    .topr .live span { display:none; }
+    main { grid-column:1; margin:0; border-radius:0; border-width:1px 0 0; }
+    .wrap { padding:18px 16px 40px; }
+    .titlerow { flex-wrap:wrap; }
+    .titlerow .act { margin-left:0; width:100%; }
+    .titlerow .act select { flex:1; }
+    .kpis { grid-template-columns:repeat(2, minmax(0,1fr)); }
+    .kpis > div:nth-child(3) { border-left:0; }
+    .kpis > div:nth-child(n+3) { border-top:1px solid var(--border); }
+    .kpis b { font-size:32px; }
+    .titlerow h1 { font-size:28px; } .titlerow h1.mono { font-size:26px; }
+    .kpis > div { padding:16px 18px 18px; }
+    .sec { padding:18px; }
+    .grid { grid-template-columns:minmax(0,1fr); }
+    .facewrap { grid-template-columns:1fr; justify-items:center; }
+    .facewrap .bars { width:100%; }
+    .needs .n { grid-template-columns:1fr; } .needs .n b { grid-row:auto; }
+    .tblock { grid-template-columns:1fr 1fr; } .tblock > div:nth-child(odd) { border-left:0; } .tblock > div:nth-child(n+3) { border-top:1px solid var(--border); } .tblock .wide { display:block; }
+    .job .el-prog, .job details { margin-left:0; }
+    .job .top { flex-wrap:wrap; } .job .top .t { margin-left:0; width:100%; order:3; }
+    .crumb .sep, .crumb button { display:none; }
+    .reg { padding:4px 14px; } .reg .stg-col, .reg td.th, .reg th:first-child, .reg td.chev, .reg th:last-child { display:none; }
+    .reg td.n { font-size:14px; } .reg td.strong { font-size:15px; }
+    .reg tr > :nth-child(3), .reg tr > :nth-child(4), .reg tr > :nth-child(8) { display:none; }
+    .drawing .toolbar { flex-wrap:wrap; }
+    .longest { grid-template-columns:repeat(2, minmax(0,1fr)); }
+    .sechead { flex-wrap:wrap; } .sechead .seg { margin-left:0 !important; order:3; width:100%; overflow-x:auto; }
+  }
+  @media (max-width:480px) {
+    .elnums { grid-template-columns:repeat(2, minmax(0,1fr)); }
+    .elnums div:nth-child(3) { border-left:0; padding-left:0; }
+    .elnums div:nth-child(n+3) { border-top:1px solid var(--rule); }
+    .elfaces { grid-template-columns:1fr; justify-items:center; } .toplist { width:100%; }
+    .stg { font-size:11px; }
+    .tabs { gap:18px; }
+    .found div { grid-template-columns:1fr auto; } .found div > span:nth-child(2) { display:none; }
+  }
+  @media (prefers-reduced-motion:reduce) { * { animation:none !important; transition:none !important; } }
+</style>
+</head>
+<body>
+<aside id="side">
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" rx="4" fill="#F5B800"/>
+      <path d="M4 9.5h22" stroke="#1E2830" stroke-width="2.4"/><path d="M10.5 9.5v15M19.5 9.5v15" stroke="#1E2830" stroke-width="2.4"/>
+      <path d="M14.2 12.5l1.6 3.2-1.4 2.6 1.8 3.7" stroke="#C4242A" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div><b>후천교 균열 점검</b><small>드론 사진 → 균열 지도</small></div>
+  </div>
+  <nav id="nav" aria-label="화면"></nav>
+  <div class="model" id="model"></div>
+</aside>
+<header id="top">
+  <button id="menu" aria-label="메뉴" onclick="document.body.classList.toggle('navopen')"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <div class="crumb" id="crumb"></div>
+  <div class="topr" id="topr"></div>
+</header>
+<main><div class="wrap" id="view"></div></main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const STAGE = { scan:'사진 정보', gps:'GPS 보정', odm:'3D 모델', detect:'균열 탐지', project:'3D 투영·번호', photos:'균열 사진', depth:'균열 깊이', viewer:'3D 뷰어', qgis:'QGIS', report:'보고서' };
+const STAGES = Object.keys(STAGE);
+const FACE = { N:'북측면', NE:'북동측면', E:'동측면', SE:'남동측면', S:'남측면', SW:'남서측면', W:'서측면', NW:'북서측면', T:'상면', B:'하면' };
+const ICON = {
+  home:'<path d="M4 5h16v14H4z"/><path d="M4 10h16M10 10v9"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  up:'<path d="M4 17l5-5 4 3 7-8"/><path d="M15 7h5v5"/>',
+  list:'<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+  back:'<path d="M15 18l-6-6 6-6"/>', folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  play:'<path d="M7 5l12 7-12 7z"/>', file:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
+  map:'<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>', stop:'<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+  sheet:'<path d="M4 4h16v16H4z"/><path d="M4 9h16M4 14h16M10 4v16"/>', check:'<path d="M5 12l5 5 9-10"/>',
+  next:'<path d="M9 6l6 6-6 6"/>',
+};
+const svg = k => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const $ = id => document.getElementById(id);
+const fmt = v => v == null ? '–' : Number(v).toLocaleString();
+let S = null, page = 'home', detail = null, tab = 'over', shotFilter = 'all', form = { bridge:'HC' }, lastKey = '', online = true;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) });
+  const j = await r.json(); if (j.error) { toast(j.error); throw new Error(j.error); } return j;
+}
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2600); }
+const fmtTime = s => { if (!s) return ''; const d = new Date(s * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
+const clock = s => { const d = new Date(s * 1000); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join(':'); };
+const dur = (a, b) => { if (!a) return ''; const m = Math.round(((b || Date.now() / 1000) - a) / 60); return m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+const running = () => (S?.jobs || []).filter(j => j.status === 'running' || j.status === 'queued');
+
+function runningStages(elem) {  // 지금 돌고 있는 작업에서 이 부재의 단계 상태
+  for (const j of running()) for (const p of (j.progress || [])) if (p.elem === elem && !p.done) return p.stages;
+  return null;
+}
+function stageState(e, s) {
+  const live = runningStages(e.elem);
+  return (live?.[s] === 'running' || e.live === s) ? 'running' : (e.stages?.[s] || live?.[s] === 'done') ? 'done' : '';
+}
+const doneCount = e => STAGES.filter(s => stageState(e, s) === 'done').length;
+function pipeHTML(e, cls = 'pipe') {
+  return `<div class="${cls}">` + STAGES.map(s => {
+    const st = stageState(e, s);
+    return cls === 'pipe' ? `<span class="${st}" title="${STAGE[s]}"></span>` : `<div class="stg ${st}"><i></i><span>${STAGE[s]}</span></div>`;
+  }).join('') + '</div>';
+}
+function outsideHTML() {  // 이 화면 밖(다른 창·직접 실행)에서 돌고 있는 작업
+  const o = S.outside || []; if (!o.length) return '';
+  const gpu = o.some(x => x.gpu);
+  return `<div class="notice" style="margin-bottom:20px">${o.map(x => `<span class="pill ${x.gpu ? 'warn' : ''}">${esc(x.what)}${x.gpu ? ' · GPU' : ''}</span>`).join('')}
+    <div style="margin-top:6px">이 화면 밖에서 돌고 있는 작업입니다.${gpu ? ' GPU 를 쓰는 작업이 끝날 때까지 여기서 넣은 새 작업은 대기합니다.' : ''}</div></div>`;
+}
+function stageRow(map) {  // 작업 로그에서 읽은 단계 상태 (running / done / skip)
+  return `<div class="stagerow">${STAGES.map(s => `<div class="stg ${map?.[s] || ''}"><i></i><span>${STAGE[s]}</span></div>`).join('')}</div>`;
+}
+// 교각을 위에서 본 나침반: 8방위 면마다 균열 수만큼 바늘을 뻗고, 상면·하면은 숫자로
+function compass(faces, size = 112) {
+  const D = ['N','NE','E','SE','S','SW','W','NW'], c = size / 2, R = c - 15, r0 = R * .42;
+  const mx = Math.max(1, ...D.map(k => faces?.[k] || 0));
+  const pt = (i, r) => { const a = (i * 45 - 90) * Math.PI / 180; return [c + r * Math.cos(a), c + r * Math.sin(a)].map(v => v.toFixed(1)); };
+  const oct = D.map((_, i) => pt(i + .5, r0 * 1.08).join(',')).join(' ');
+  const spokes = D.map((k, i) => { const v = faces?.[k] || 0; if (!v) return '';
+    const [x1, y1] = pt(i, r0 + 3), [x2, y2] = pt(i, r0 + 3 + (R - r0 - 3) * v / mx);
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--accent)" stroke-width="${size > 150 ? 7 : 5}"><title>${FACE[k]} ${v}</title></line>`; }).join('');
+  const lab = [['북', 0], ['동', 2], ['남', 4], ['서', 6]].map(([t, i]) => { const [x, y] = pt(i, R + 9); return `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central">${t}</text>`; }).join('');
+  const tb = ['T', 'B'].filter(k => faces?.[k]).map(k => `${FACE[k]} ${faces[k]}`).join(' · ');
+  return `<svg class="compass" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="면별 균열 분포${tb ? ', ' + tb : ''}">
+    <circle cx="${c}" cy="${c}" r="${R}" fill="none" stroke="var(--rule)"/><polygon points="${oct}" fill="var(--raised)" stroke="var(--control)"/>${spokes}${lab}
+    ${['T','B'].filter(k => faces?.[k]).map((k, i, a) => `<text x="${c}" y="${c + (i - (a.length - 1) / 2) * (size > 150 ? 15 : 11)}" text-anchor="middle" dominant-baseline="central"
+      style="font-size:${size > 150 ? 11.5 : 9}px;fill:var(--text)">${k === 'T' ? '상' : '하'} ${faces[k]}<title>${FACE[k]} ${faces[k]}</title></text>`).join('')}</svg>`;
+}
+function topFaces(faces, n = 4) {
+  const keys = Object.keys(FACE).filter(k => faces?.[k]).sort((a, b) => faces[b] - faces[a]), mx = Math.max(1, ...keys.map(k => faces[k]));
+  return keys.slice(0, n).map(k => `<div><span>${FACE[k]}</span><span class="tr"><i style="width:${faces[k] / mx * 100}%"></i></span><b>${faces[k]}</b></div>`).join('')
+    + (keys.length > n ? `<span class="more">외 ${keys.length - n}개 면 ${keys.slice(n).reduce((a, k) => a + faces[k], 0)}개</span>` : '');
+}
+
+let homeEl = null, homeDraw = 'crit';
+function needCracks(elem) {  // 홈 화면 집계용 균열 목록 (주요 균열 탭과 같은 캐시)
+  if (CRK[elem] && RULE) return true;
+  const gen = CRK_GEN, k = gen + ':' + elem;  // 결과 폴더를 바꾸면 늦게 온 예전 목록은 버림
+  if (!needCracks.busy?.[k]) {
+    (needCracks.busy ||= {})[k] = true;
+    Promise.all([api('/api/cracks/' + elem), RULE ? RULE : api('/api/criteria')])
+      .then(([c, r]) => { if (gen !== CRK_GEN) return; CRK[elem] = c; RULE ||= { ...r }; render(true); }).finally(() => delete needCracks.busy[k]);
+  }
+  return false;
+}
+const mainCount = elem => CRK[elem] && RULE ? CRK[elem].filter(c => classify(c, RULE) === '주요').length : null;
+
+// 검출에서 주요 균열까지: 단계마다 몇 개가 남는지 (막대는 로그 눈금)
+function funnelHTML(e) {
+  const raw = e.summary?.['사진 탐지 수(중복 포함)'], mc = mainCount(e.elem), dist = e.summary?.['촬영거리(중앙값, m)'];
+  const steps = [
+    ['드론 사진', e.n_photos, '장', dist ? `촬영거리 중앙값 ${dist} m` : ''],
+    ['사진 속 탐지', raw, '건', '같은 균열이 여러 사진에 겹쳐 잡힘'],
+    ['3D 로 합친 균열', e.total, '개', `총 길이 ${e.length_m} m`],
+    ['균열 판정', e.real, '개', `나머지 ${fmt(e.review)}개는 검토필요`],
+    ['주요 균열', mc, '개', RULE ? ruleLine(RULE) : '기준 불러오는 중'],
+  ];
+  const mx = Math.log10(Math.max(10, ...steps.map(s => s[1] || 0)));
+  return steps.map(([l, v, u, note], i) => `<div class="fn ${i === 4 ? 'last' : ''}">
+      <div class="fl"><span>${l}</span><b class="num">${v == null ? '–' : fmt(v)}<small>${u}</small></b></div>
+      <div class="fbar"><i style="width:${v ? Math.max(2, Math.log10(v + 1) / mx * 100) : 0}%"></i></div>
+      <p>${note}</p></div>`).join('');
+}
+
+// 균열 길이 분포: 0.25 m 칸, 3 m 이상은 한 칸. 아래 = 균열, 위 = 검토필요. 점선 = 주요 균열 길이 기준
+function lengthHist(cr) {
+  const W = 640, H = 300, L = 34, B = 30, T = 26, bins = 13, step = .25;
+  const cnt = Array.from({ length: bins }, () => [0, 0]);
+  cr.forEach(c => { const k = Math.min(bins - 1, Math.floor(c.length_m / step)); cnt[k][c.status === '균열' ? 0 : 1]++; });
+  const top = Math.max(1, ...cnt.map(([a, b]) => a + b));
+  const tick = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find(t => top / t <= 4) || 1000, ymax = Math.ceil(top / tick) * tick;
+  const pw = (W - L - 4) / bins, y = v => H - B - (H - B - T) * v / ymax;
+  const grid = Array.from({ length: ymax / tick + 1 }, (_, i) => i * tick).map(v =>
+    `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="${v ? 'var(--rule)' : 'var(--control)'}"/><text x="${L - 8}" y="${y(v)}" text-anchor="end" dominant-baseline="central">${v}</text>`).join('');
+  const bars = cnt.map(([a, b], i) => { const x = L + i * pw + 2, w = pw - 4;
+    return `<g><title>${i === bins - 1 ? '3 m 이상' : `${(i * step).toFixed(2)}–${((i + 1) * step).toFixed(2)} m`}: 균열 ${a} · 검토필요 ${b}</title>
+      ${a ? `<rect x="${x}" y="${y(a)}" width="${w}" height="${y(0) - y(a)}" fill="var(--crack)"/>` : ''}
+      ${b ? `<rect x="${x}" y="${y(a + b)}" width="${w}" height="${Math.max(.5, y(a) - y(a + b) - (a ? 1.5 : 0))}" fill="#E0A23A"/>` : ''}</g>`; }).join('');
+  const xl = [0, 2, 4, 6, 8, 10, 12].map(i => `<text x="${L + i * pw}" y="${H - B + 18}" text-anchor="${i ? 'middle' : 'start'}">${i === 12 ? '3 m+' : (i * step) + (i ? '' : ' m')}</text>`).join('');
+  // 12/1 부터 주요 균열은 폭이 기준 (길이 조건 0) - 길이 조건이 있을 때만 점선
+  const ml = RULE?.min_length_m ?? 0, rx = L + Math.min(ml, 3) / step * pw;
+  return `<svg class="hist" viewBox="0 0 ${W} ${H}" role="img" aria-label="균열 길이 분포">${grid}${bars}${xl}
+    ${ml > 0 ? `<line x1="${rx}" x2="${rx}" y1="${T - 14}" y2="${H - B}" stroke="var(--text)" stroke-dasharray="4 3"/>
+    <text x="${rx + 6}" y="${T - 8}" class="ref">주요 균열 길이 기준 ${ml} m →</text>` : ''}</svg>`;
+}
+
+// ---------------------------------------------------------------- 화면: 분석 결과 (교량 개요)
+function viewHome() {
+  const els = S.elements, n = s => els.reduce((a, e) => a + (e[s] || 0), 0);
+  if (!els.length) return `<div class="titlerow"><div><h1>분석 결과</h1><p class="sub">드론 사진 폴더를 넣으면 3D 모델부터 보고서까지 만듭니다</p></div></div>
+    <div class="empty"><b>아직 분석한 부재가 없습니다</b>드론 사진 폴더를 고르면 부재별로 결과가 여기에 쌓입니다.<br><button class="btn pri" onclick="go('new')">${svg('plus')}새 분석</button></div>`;
+  if (!els.find(e => e.elem === homeEl)) homeEl = (els.find(e => e.total != null) || els[0]).elem;
+  els.forEach(e => e.total != null && needCracks(e.elem));
+  const br = els[0].elem.split('-')[0], tot = n('total'), rev = n('review');
+  const mcs = els.map(e => mainCount(e.elem)), mcAll = mcs.every(v => v != null) ? mcs.reduce((a, v) => a + v, 0) : null;
+  const last = els.map(e => e.date).filter(Boolean).sort().pop();
+  const e = els.find(x => x.elem === homeEl), f = e.files || {}, cr = CRK[e.elem];
+  const draw = homeDraw === 'crit' && f.crit_png ? f.crit_png : f.elev_png;
+  const longest = cr ? [...cr].sort((a, b) => (wOf(b) - wOf(a)) || (b.length_m - a.length_m)).slice(0, 8) : [];  // 12/1 폭 순
+  const td = (v, cls = '') => `<td class="n ${cls}">${v == null ? '<span class="c-muted">–</span>' : fmt(v)}</td>`;
+  return `<div class="titlerow"><div><h1>${esc(BRIDGE[br] || br)} 외관조사</h1>
+      <p class="sub">드론 사진 <b>${fmt(n('n_photos'))}</b>장 · 부재 <b>${els.length}</b>개 · 주요 균열 <b class="c-crack">${mcAll ?? '…'}</b>개 · 검토필요 <b class="c-review">${fmt(rev)}</b>개${last ? ` · 최근 분석 ${esc(last)}` : ''}</p></div>
+    <div class="act"><button class="btn pri" onclick="go('new')">${svg('plus')}새 분석</button></div></div>
+    ${outsideHTML()}
+    <div class="panel reg"><table class="res">
+      <tr><th></th><th>부재</th><th class="n">사진</th><th class="n">3D 균열</th><th class="n">균열</th><th class="n">검토필요</th><th class="n">주요 균열</th><th class="n">총 길이</th><th class="stg-col">처리 단계</th><th>확인</th><th></th></tr>
+      ${els.map((x, i) => `<tr class="go ${x.elem === homeEl ? 'sel' : ''}" tabindex="0" onclick="openEl('${x.elem}')" onkeydown="if(event.key==='Enter')openEl('${x.elem}')">
+        <td class="th">${x.files?.map ? `<img src="/r/${x.elem}/${encodeURIComponent(x.files.map)}" alt="">` : '<span></span>'}</td>
+        <td><b class="mono">${esc(x.elem)}</b><span class="sub2">${esc(x.date || fmtTime(x.mtime))}</span></td>
+        ${td(x.n_photos)}${td(x.total)}${td(x.real, 'c-crack')}${td(x.review, 'c-review')}${td(mcs[i], 'strong')}
+        <td class="n">${x.length_m != null ? `${x.length_m}<small> m</small>` : '<span class="c-muted">–</span>'}</td>
+        <td class="stg-col">${pipeHTML(x)}<span class="sub2">${x.live ? `${STAGE[x.live]} 진행 중` : `${doneCount(x)} / 10`}</span></td>
+        <td>${x.photos_changed ? `<span class="pill bad">사진 수 바뀜</span>` : x.needs?.length ? `<span class="pill warn">${x.needs.length}건</span>` : '<span class="c-muted">–</span>'}</td>
+        <td class="chev">${svg('next')}</td></tr>`).join('')}
+      ${els.length > 1 ? `<tr class="tot"><td></td><td>합계</td>${td(n('n_photos'))}${td(tot)}${td(n('real'), 'c-crack')}${td(rev, 'c-review')}${td(mcAll, 'strong')}
+        <td class="n">${n('length_m').toFixed(1)}<small> m</small></td><td class="stg-col"></td><td></td><td></td></tr>` : ''}
+    </table></div>
+
+    <div class="sechead"><h2>부재 살펴보기</h2>
+      <div class="seg" style="margin-left:12px">${els.filter(x => x.total != null).map(x => `<button class="${x.elem === homeEl ? 'on' : ''}" onclick="homeEl='${x.elem}';render(true)"><span class="mono">${esc(x.elem)}</span></button>`).join('')}</div>
+      <button class="btn quiet" style="margin-left:auto" onclick="openEl('${e.elem}')">부재 상세 ${svg('next')}</button></div>
+    <div class="hero">
+      <div class="panel drawing">
+        <div class="toolbar"><h3 style="margin:0">외관조사망도</h3>
+          ${f.crit_png ? `<div class="seg"><button class="${homeDraw === 'crit' ? 'on' : ''}" onclick="homeDraw='crit';render(true)">주요 균열만</button><button class="${homeDraw === 'all' ? 'on' : ''}" onclick="homeDraw='all';render(true)">전체</button></div>` : ''}
+          <div class="ctrlrow" style="margin-left:auto">${f[homeDraw === 'crit' && f.crit_pdf ? 'crit_pdf' : 'elev_pdf'] ? `<button class="btn" onclick="openFile('${e.elem}','${esc(f[homeDraw === 'crit' && f.crit_pdf ? 'crit_pdf' : 'elev_pdf'])}')">${svg('file')}PDF</button>` : ''}</div></div>
+        ${draw ? `<a class="sheet" href="/r/${e.elem}/${encodeURIComponent(draw)}" target="_blank"><img src="/r/${e.elem}/${encodeURIComponent(draw)}?t=${e.mtime}" alt="${esc(e.elem)} 외관조사망도"></a>`
+          : '<div class="empty">외관조사망도가 아직 없습니다. 보고서 단계가 끝나면 만들어집니다.</div>'}
+      </div>
+      <div class="panel funnel"><div class="toolbar" style="margin-bottom:14px"><h3 style="margin:0">검출에서 주요 균열까지</h3><span class="meta">막대는 로그 눈금</span></div>${funnelHTML(e)}
+        <div class="ctrlrow" style="margin-top:auto;padding-top:18px">
+          <button class="btn pri" onclick="openEl('${e.elem}');tab='crit';render(true)">주요 균열 보기</button>
+          <button class="btn" onclick="go('learn')">검토필요 검수</button></div></div>
+    </div>
+    <div class="hero2">
+      <div class="panel sec"><div class="toolbar"><h3 style="margin:0">균열 길이 분포</h3>
+          <span class="keys"><span><i style="background:var(--crack)"></i>균열</span><span><i style="background:#E0A23A"></i>검토필요</span></span></div>
+        ${cr ? lengthHist(cr) : '<p class="meta">균열 목록을 불러오는 중…</p>'}
+        ${cr ? `<p class="meta" style="margin-top:8px">중앙값 ${[...cr].sort((a, b) => a.length_m - b.length_m)[cr.length >> 1].length_m.toFixed(2)} m · 주요 균열 기준(${ruleLine(RULE)})의 크기에 못 미쳐 빠진 것 ${fmt(cr.filter(c => underRule(c, RULE)).length)}개</p>` : ''}</div>
+      <div class="panel sec"><div class="toolbar"><h3 style="margin:0">가장 넓은 균열</h3><button class="btn quiet" style="margin-left:auto" onclick="openEl('${e.elem}');tab='shots';render(true)">사진 전체 ${svg('next')}</button></div>
+        ${longest.length ? `<div class="longest">${longest.map((c, i) => `<a href="/r/${e.elem}/photos/${c.id}.jpg" target="_blank" class="lc">
+          <img loading="lazy" src="/r/${e.elem}/photos/${c.id}.jpg" alt="${c.id}" onerror="this.style.visibility='hidden'">
+          <span class="rk">${i + 1}</span>
+          <div><b class="num">${wOf(c).toFixed(2)}<small> mm</small></b><span class="mono">${c.id.split('-').slice(-2).join('-')}</span><span>${FACE[c.face] || c.face}${c.status === '균열' ? '' : ' · 검토필요'}</span></div></a>`).join('')}</div>`
+          : '<p class="meta">균열 목록을 불러오는 중…</p>'}</div>
+    </div>`;
+}
+
+// ---------------------------------------------------------------- 화면: 부재 상세
+function viewDetail() {
+  const e = S.elements.find(x => x.elem === detail);
+  if (!e) return `<div class="empty"><b>부재를 찾을 수 없습니다</b><button class="btn" onclick="go('home')">${svg('back')}분석 결과로</button></div>`;
+  const f = e.files || {}, open = (k, label, ic) => f[k] ? `<button class="btn" onclick="openFile('${e.elem}','${esc(f[k])}')">${svg(ic)}${label}</button>` : '';
+  const T = (k, label, cnt) => `<button class="${tab === k ? 'on' : ''}" onclick="tab='${k}';render(true)">${label}${cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`;
+  const dc = doneCount(e), now = STAGES.find(s => stageState(e, s) === 'running');
+  let body = '';
+  if (tab === 'over') body = `<div class="two">
+      <div class="stick">
+        ${e.total != null ? `<div class="panel kpis">
+          <div><span>통합 균열</span><b>${fmt(e.total)}</b></div><div><span>균열</span><b class="c-crack">${fmt(e.real)}</b></div>
+          <div><span>검토필요</span><b class="c-review">${fmt(e.review)}</b></div><div><span>총 길이</span><b>${e.length_m}<small>m</small></b></div></div>` : ''}
+        <div class="panel sec"><h3>면별 균열</h3>
+          ${e.faces ? `<div class="facewrap">${compass(e.faces, 190)}<div class="bars">${barsHTML(e.faces)}</div></div>` : '<p class="meta">3D 투영 단계가 끝나면 표시됩니다</p>'}</div>
+        <div class="panel sec"><h3>신뢰도</h3><ul class="kv">${(e.quality || []).map(q => `<li>${esc(q)}</li>`).join('') || '<li class="meta">보고서 단계가 끝나면 표시됩니다</li>'}
+          ${e.summary?.['면 판정 방향'] ? `<li>면 판정: ${esc(e.summary['면 판정 방향'])}</li>` : ''}${e.pixel_mm ? `<li>사진 1픽셀 ≈ <span class="num">${e.pixel_mm.toFixed(2)}</span> mm</li>` : ''}</ul></div>
+      </div>
+      <div class="panel sec"><h3>위치도</h3>${f.map ? `<a href="/r/${e.elem}/${encodeURIComponent(f.map)}" target="_blank"><img class="mapimg" src="/r/${e.elem}/${encodeURIComponent(f.map)}" alt="${esc(e.elem)} 위치도"></a>` : '<p class="meta">QGIS 단계가 끝나면 표시됩니다</p>'}</div>
+    </div>`;
+  if (tab === 'shots') {
+    const all = e.top || [], list = all.filter(c => shotFilter === 'all' || c.status === shotFilter);
+    const cnt = k => k === 'all' ? all.length : all.filter(c => c.status === k).length;
+    body = `<div class="toolbar"><div class="seg">${[['all','전체'],['균열','균열'],['검토필요','검토필요']].map(([k, l]) => `<button class="${shotFilter === k ? 'on' : ''}" onclick="shotFilter='${k}';render(true)">${l} <span class="num">${cnt(k)}</span></button>`).join('')}</div>
+      <span class="meta">긴 순서 · 최대 60개</span></div>
+      ${list.length ? `<div class="shots">${list.map(c => `<a class="shot" href="/r/${e.elem}/photos/${c.id}.jpg" target="_blank">
+        <img loading="lazy" src="/r/${e.elem}/photos/${c.id}.jpg" alt="${c.id}" onerror="this.style.visibility='hidden'">
+        <div><b>${c.id.split('-').slice(-2).join('-')}</b><span class="num">${FACE[c.face] || c.face} · ${c.length_m.toFixed(2)} m · ${c.width_est_max_mm != null ? '추정 ' + c.width_est_max_mm.toFixed(2) : c.width_max_mm.toFixed(2)} mm</span>
+          ${c.status === '균열' ? '' : '<br><span class="pill warn">검토필요</span>'}</div></a>`).join('')}</div>` : '<div class="empty"><b>이 조건에 맞는 균열 사진이 없습니다</b></div>'}`;
+  }
+  if (tab === 'crit') body = critHTML(e);
+  if (tab === 'elev') body = f.elev_png ? `<div class="panel sec">
+      <div class="toolbar"><h3 style="margin:0">외관조사망도</h3><div class="ctrlrow" style="margin-left:auto">${open('elev_pdf', 'PDF (면별 확대·모든 번호)', 'file')}${open('elev_dxf', 'CAD 로 열기 (DXF)', 'map')}</div></div>
+      <a href="/r/${e.elem}/${encodeURIComponent(f.elev_png)}" target="_blank"><img class="mapimg" src="/r/${e.elem}/${encodeURIComponent(f.elev_png)}?t=${e.mtime}" alt="외관조사망도"></a>
+      <p class="meta" style="margin-top:12px">면마다 정면에서 본 그림을 교각을 돌며 이웃한 순서로 펼친 전개도입니다. 빨강 = 균열, 주황 = 검토필요, 회색 = 3D 모델에 찍힌 면.</p></div>`
+    : `<div class="empty"><b>외관조사망도가 아직 없습니다</b>오른쪽 위에서 ‘보고서부터 다시’를 실행하면 만들어집니다.</div>`;
+  if (tab === 'viewer') body = e.viewer ? `<iframe class="viewer" src="/r/${e.elem}/viewer/" title="${esc(e.elem)} 3D 뷰어"></iframe>` : `<div class="empty"><b>3D 뷰어가 아직 없습니다</b>3D 모델과 뷰어 단계가 끝나면 열립니다.</div>`;
+  if (tab === 'needs') body = `<p class="meta" style="margin-bottom:14px">프로그램이 추측하지 않고 남긴 항목입니다. 아래 정보가 있으면 결과를 더 믿을 수 있습니다.</p>
+    ${(e.needs || []).length ? `<div class="panel sec needs">${e.needs.map(([k, why, how]) => `<div class="n"><b>${esc(k)}</b><div>${esc(why)}</div><div class="how">필요한 것: ${esc(how)}</div></div>`).join('')}</div>` : '<div class="empty"><b>확인할 항목이 없습니다</b></div>'}`;
+  const br = e.elem.split('-')[0];
+  return `<div class="titlerow"><div><h1 class="mono">${esc(e.elem)}</h1>
+      <p class="sub">${esc(BRIDGE[br] || br)} ${esc(e.elem.split('-').slice(1).join(' ') || '')} 외관조사 · 드론 사진 기반</p></div>
+      <div class="act"><select id="redo" title="끝난 단계는 건너뜀" aria-label="실행 범위"><option value="">이어서 실행</option>${STAGES.map(s => `<option value="${s}">${STAGE[s]}부터 다시</option>`).join('')}</select>
+      <button class="btn pri" onclick="rerun('${e.elem}')" ${e.photo_folder ? '' : 'disabled title="사진 폴더 기록이 없습니다"'}>${svg('play')}실행</button></div></div>
+    ${e.photos_changed ? `<div class="notice bad" style="margin-bottom:16px">
+      사진 폴더의 사진 수가 분석할 때와 다릅니다 (<b>${e.photos_changed[0]}장 → 지금 ${e.photos_changed[1]}장</b>). 지금 결과에는 새 사진이 들어 있지 않습니다.
+      오른쪽 위에서 <b>사진 정보부터 다시</b>를 골라 실행하면 3D 모델부터 새로 만듭니다.</div>` : ''}
+    <div class="tblock">
+      <div><span>교량</span><b>${esc(BRIDGE[br] || br)} <i class="mono">${esc(br)}</i></b></div>
+      <div><span>부재</span><b class="mono">${esc(e.elem.split('-').slice(1).join('-') || e.elem)}</b></div>
+      <div><span>사진</span><b class="num">${e.n_photos || '–'}<small>장</small></b></div>
+      <div><span>해상도</span><b class="num">${e.pixel_mm ? e.pixel_mm.toFixed(2) : '–'}<small>mm/px</small></b></div>
+      <div><span>작성일</span><b class="num">${esc(e.date || fmtTime(e.mtime))}</b></div>
+      <div class="wide"><span>사진 폴더</span><b class="path">${esc(e.photo_folder || '–')}</b></div>
+    </div>
+    <div class="panel sec"><div class="stephead"><h3 style="margin:0">처리 단계</h3>
+      <span class="meta">${now ? `<span class="pill run">${STAGE[now]} 진행 중</span>` : dc === 10 ? '10단계 모두 완료' : `${dc} / 10 단계 완료`}</span></div>${pipeHTML(e, 'stagerow')}</div>
+    <div class="files"><span class="lbl">산출물</span>${open('report', '결과보고서 PPT', 'file')}${open('pen', '등급 초안 (펜)', 'file')}${open('elev_pdf', '외관조사망도 PDF', 'file')}${open('excel', '균열목록 Excel', 'sheet')}${open('qgis', 'QGIS', 'map')}
+      ${open('depth', '균열깊이 입력 양식', 'sheet')}<button class="btn quiet" onclick="openFile('${e.elem}','.')">${svg('folder')}결과 폴더</button></div>
+    <div class="tabs" role="tablist">${T('over', '개요')}${T('crit', '주요 균열')}${T('elev', '외관조사망도')}${T('shots', '균열 사진')}${T('viewer', '3D 뷰어')}${T('needs', '확인 필요', e.needs?.length)}</div>${body}`;
+}
+// ---------------------------------------------------------------- 주요 균열 (아주 작은 균열은 빼고)
+// CRK 는 부재 이름으로만 저장하므로 결과 폴더(runs_full ↔ runs)를 바꾸면 비우고 CRK_GEN 을 올림 (11/18, 바꿔도 앞 폴더 숫자가 남던 것)
+let CRK = {}, RULE = null, CRK_GEN = 0;
+const wOf = c => (c.width_est_max_mm != null ? c.width_est_max_mm : c.width_max_mm) || 0;  // 보고용 최대폭 (critical.best_width 와 같음)
+// 주요 균열 기준 한 줄 (12/1 부터 폭이 기준: 길이 조건 0 이면 길이는 적지 않음)
+const ruleLine = r => [`폭 ${r.min_width_mm} mm 이상`, ...(r.min_length_m > 0 ? [`길이 ${r.min_length_m} m 이상`] : []), `사진 ${r.min_photos}장 이상`].join(' · ');
+const underRule = (c, r) => c.length_m < r.min_length_m || wOf(c) < r.min_width_mm;  // 크기(길이·폭) 기준 미만
+const sizeLine = r => [`폭 ${r.min_width_mm} mm`, ...(r.min_length_m > 0 ? [`길이 ${r.min_length_m} m`] : [])].join(' 또는 ');
+function classify(c, r) {  // critical.py 와 같은 규칙 (classify + 전문가 검수 반영)
+  if (c.joint && !c.human) return null;  // 곧은 가로·세로 이음선 (11/26, 서버가 표시) - 판정이 없으면 균열이 아님 (보고서와 같음)
+  const w = c.width_est_max_mm != null ? c.width_est_max_mm : c.width_max_mm;  // 추정 최대폭 (critical.best_width 와 같음)
+  const big = c.length_m >= r.min_length_m && (c.photos || 1) >= r.min_photos && w >= r.min_width_mm;
+  let k = big && (r.status !== '균열' || c.status === '균열') ? '주요'
+    : c.status !== '균열' && c.length_m >= r.review_min_length_m && (c.photos || 1) >= r.review_min_photos && w >= r.min_width_mm ? '후보' : null;
+  // 전문가가 균열이라 한 것은 검증기가 확신하지 않았어도, 사진 1장에서만 잡혔어도 길이·폭 기준만 넘으면 주요 (critical.pick 과 같음, 11/10)
+  if (c.human === 'yes' && !k && c.length_m >= r.min_length_m && w >= r.min_width_mm) k = '후보';
+  return c.human === 'no' && k ? '뺌' : c.human === 'yes' && k === '후보' ? '주요' : k;
+}
+function critHTML(e) {
+  const set = (S.learning.sets || []).filter(s => s.name.includes('critical') && s.name.includes(e.elem)).pop();
+  if (CRK[e.elem] && set && CRK[e.elem].done !== set.done) delete CRK[e.elem];  // 검수가 늘었으면 판정을 다시 읽음
+  if (!CRK[e.elem] || !RULE) {
+    const gen = CRK_GEN;
+    Promise.all([api('/api/cracks/' + e.elem), RULE ? RULE : api('/api/criteria')]).then(([c, r]) => { if (gen !== CRK_GEN) return; c.done = set?.done; CRK[e.elem] = c; RULE = { ...r }; render(true); });
+    return '<div class="empty"><b>균열 목록을 불러오는 중…</b></div>';
+  }
+  const r = RULE, f = e.files || {}, open = (k, label, ic) => f[k] ? `<button class="btn" onclick="openFile('${e.elem}','${esc(f[k])}')">${svg(ic)}${label}</button>` : '';
+  const num = (k, label, step, unit) => `<label class="field">${label}
+      <span><input type="number" value="${r[k]}" step="${step}" min="0" style="width:92px" oninput="RULE.${k}=+this.value;critCalc('${e.elem}')"> ${unit}</span></label>`;
+  return `<div class="panel sec">
+      <div class="toolbar"><h3 style="margin:0">주요 균열 기준</h3><span class="meta">바꾸면 아래 숫자를 바로 다시 셉니다</span></div>
+      <div class="fields">
+        ${num('min_length_m', '최소 길이', 0.1, 'm')}${num('min_photos', '최소 검출 사진', 1, '장')}${num('min_width_mm', '최소 폭 (추정 최대폭)', 0.1, 'mm')}
+        <label class="chk" style="height:32px"><input type="checkbox" ${r.status === '균열' ? 'checked' : ''} onchange="RULE.status=this.checked?'균열':'무관';critCalc('${e.elem}')">판정 ‘균열’(검증기가 확신한 것)만</label>
+      </div>
+      <p class="meta" style="margin-top:14px;max-width:820px">최소 폭은 <b style="color:var(--text);font-weight:500">추정 최대폭</b>에 적용합니다 — 사진 1픽셀(${e.pixel_mm ? e.pixel_mm.toFixed(2) : '0.5~1'} mm)보다 가는 폭까지 밝기로 잰 값으로, 넓은 쪽(안전 쪽)으로 나오는 편입니다. 길이·사진 수는 되는데 폭 때문에 빠진 균열은 엑셀 ‘폭 미만’ 시트에 남습니다.
+        그래서 길이·확신·여러 사진 확인으로 고릅니다. 곧은 수평선은 <b style="color:var(--text);font-weight:500">시공 이음</b>일 수 있어 전문가 확인이 필요합니다.</p>
+      <div class="ctrlrow" style="margin-top:16px">
+        ${set ? `<button class="btn pri" onclick="label('${esc(set.name)}')">${svg('check')}주요 균열 검수하기 <span class="num">${set.done} / ${set.total}</span></button>` : ''}
+        <button class="btn" onclick="critRun('${e.elem}')">${svg('play')}망도·목록 다시 만들기</button>
+        <button class="btn" onclick="saveRule()">이 기준을 기본으로 저장</button>
+        <span style="flex:1"></span>${open('crit_pdf', '주요 균열 망도 PDF', 'file')}${open('crit_xlsx', '주요 균열 Excel', 'sheet')}
+      </div></div>
+    <div id="critres" style="margin-top:var(--gap)">${critRes(e.elem)}</div>
+    ${f.crit_png ? `<div class="panel sec" style="margin-top:var(--gap)"><div class="toolbar"><h3 style="margin:0">외관조사망도 · 주요 균열만</h3><span class="meta">저장된 기준으로 만든 것</span></div>
+      <a href="/r/${e.elem}/${encodeURIComponent(f.crit_png)}" target="_blank"><img class="mapimg" src="/r/${e.elem}/${encodeURIComponent(f.crit_png)}?t=${e.mtime}" alt="주요 균열 외관조사망도"></a></div>` : ''}`;
+}
+function critRes(elem) {
+  const cr = CRK[elem] || [], r = RULE, main = cr.filter(c => classify(c, r) === '주요'), cand = cr.filter(c => classify(c, r) === '후보');
+  const faces = {}, agg = {};
+  main.forEach(c => { faces[c.face] = (faces[c.face] || 0) + 1; const a = agg[c.face] ||= { len: 0, max: 0 }; a.len += c.length_m; a.max = Math.max(a.max, wOf(c)); });
+  const small = cr.filter(c => underRule(c, r)).length;
+  const rows = Object.keys(FACE).filter(k => agg[k]).map(k => `<tr><td>${FACE[k]}</td><td class="n">${faces[k]}</td><td class="n">${agg[k].len.toFixed(1)}</td><td class="n">${agg[k].max.toFixed(2)}</td></tr>`).join('');
+  const shown = cand.sort((a, b) => (wOf(b) - wOf(a)) || (b.length_m - a.length_m)).slice(0, 30);
+  const hy = cr.filter(c => c.human === 'yes').length, hn = cr.filter(c => c.human === 'no').length;
+  const mlen = main.reduce((a, c) => a + c.length_m, 0);
+  return `<div class="panel kpis">
+      <div><span>주요 균열</span><b class="c-crack">${main.length}</b><em>전체 ${fmt(cr.length)}개 중</em></div>
+      <div><span>주요 균열 총 길이</span><b>${mlen.toFixed(1)}<small>m</small></b><em>${main.length ? `평균 ${(mlen / main.length).toFixed(2)} m` : '–'}</em></div>
+      <div><span>확인 후보</span><b class="c-review">${cand.length}</b><em>검토필요 중 길고 여러 사진에 나온 것</em></div>
+      <div><span>기준 미만으로 뺀 것</span><b class="c-muted">${fmt(small)}</b><em>${sizeLine(r)} 미만</em></div></div>
+    ${hy + hn ? `<p class="meta" style="margin-top:10px">전문가 검수 반영: 균열 맞음 <b class="num" style="color:var(--text)">${hy}</b>개 · 아님 <b class="num" style="color:var(--text)">${hn}</b>개 — ‘아님’은 목록에서 빼고, ‘맞음’이면 검증기가 확신하지 않았어도 크기 기준만 넘으면 주요 균열로 올립니다. 다시 분석해도 앞선 판정을 같은 자리로 이어받습니다.</p>` : ''}
+    <div class="two" style="margin-top:var(--gap)"><div class="stick">
+        <div class="panel sec"><h3>면별 주요 균열</h3>
+          ${rows ? `<table class="res"><tr><th>면</th><th class="n">개수</th><th class="n">총 길이 (m)</th><th class="n">가장 넓은 것 (mm)</th></tr>${rows}
+            <tr class="tot"><td>합계</td><td class="n">${main.length}</td><td class="n">${mlen.toFixed(1)}</td><td class="n">–</td></tr></table>` : '<p class="meta">이 기준에 맞는 균열이 없습니다</p>'}</div>
+        <div class="panel sec"><div class="toolbar" style="margin-bottom:8px"><h3 style="margin:0">확인 후보</h3><span class="meta">번호를 누르면 사진</span></div>
+          ${shown.length ? `<table class="res"><tr><th>번호</th><th>면</th><th class="n">길이 (m)</th><th class="n">사진</th></tr>
+            ${shown.map(c => `<tr><td><a href="/r/${elem}/photos/${c.id}.jpg" target="_blank">${c.id.split('-').slice(-2).join('-')}</a></td><td>${FACE[c.face] || c.face}</td><td class="n">${c.length_m.toFixed(2)}</td><td class="n">${c.photos}장</td></tr>`).join('')}</table>
+            ${cand.length > shown.length ? `<p class="meta" style="margin-top:10px">외 ${cand.length - shown.length}개는 주요 균열 Excel 의 ‘확인후보’ 시트에 있습니다</p>` : ''}` : '<p class="meta">확인 후보가 없습니다</p>'}</div>
+      </div>
+      <div class="panel sec"><div class="toolbar" style="margin-bottom:12px"><h3 style="margin:0">주요 균열 사진</h3><span class="meta">폭 순서 · 최대 40개</span></div>
+        ${main.length ? `<div class="shots" style="grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:10px">
+        ${main.sort((a, b) => (wOf(b) - wOf(a)) || (b.length_m - a.length_m)).slice(0, 40).map(c => `<a class="shot" href="/r/${elem}/photos/${c.id}.jpg" target="_blank">
+          <img loading="lazy" src="/r/${elem}/photos/${c.id}.jpg" alt="${c.id}" onerror="this.style.visibility='hidden'"><div><b>${c.id.split('-').slice(-2).join('-')}</b><span class="num">${wOf(c).toFixed(2)} mm · ${c.length_m.toFixed(2)} m · ${c.photos}장</span>${c.human === 'yes' ? '<br>전문가 확인' : ''}</div></a>`).join('')}</div>` : '<p class="meta">이 기준에 맞는 균열이 없습니다</p>'}</div></div>`;
+}
+function critCalc(elem) { const d = $('critres'); if (d) d.innerHTML = critRes(elem); }
+async function saveRule() { RULE = await api('/api/criteria', RULE); toast('기준을 저장했습니다 (보고서·망도·검수 묶음이 이 기준을 씀)'); }
+async function critRun(elem) { await api('/api/criteria', RULE); await api('/api/critical', { elem }); toast('주요 균열 다시 집계를 작업 목록에 넣었습니다'); await refresh(); }
+
+function barsHTML(faces) {
+  const keys = Object.keys(FACE).filter(k => faces?.[k]).sort((a, b) => faces[b] - faces[a]); const mx = Math.max(1, ...keys.map(k => faces[k]));
+  return keys.map(k => `<div class="row"><span>${FACE[k]}</span><div class="bar"><i style="width:${faces[k] / mx * 100}%"></i></div><b>${faces[k]}</b></div>`).join('') || '<p class="meta">아직 없음</p>';
+}
+
+// ---------------------------------------------------------------- 화면: 새 분석
+function viewNew() {
+  const pk = form.peek, ph = pk?.ok ? pk.elements.reduce((a, x) => a + x.photos, 0) : 0;
+  return `<div class="titlerow"><div><h1>새 분석</h1><p class="sub">사진 폴더 하나로 3D 모델 · 균열 탐지 · 외관조사망도 · 보고서까지 만듭니다</p></div></div>
+  ${outsideHTML()}<div class="form">
+    <div class="frow"><div><h2>사진 폴더</h2><p class="d">부재 하나의 사진 폴더, 또는 부재별 폴더가 여러 개 든 교량 폴더</p></div>
+      <div><button class="btn" onclick="pick()">${svg('folder')}폴더 고르기</button>
+      ${form.folder && !pk?.ok ? `<div class="pathbox path">${esc(form.folder)}</div>` : ''}
+      ${pk ? (pk.ok ? `<div class="found">${pk.elements.map(x => `<div><span class="mono">${esc(x.elem)}</span><span class="path">${esc(x.name)}</span><span class="num">${x.photos}장</span></div>`).join('')}
+        <span class="est">부재 ${pk.elements.length}개 · 사진 ${fmt(ph)}장 · 예상 약 ${Math.floor(pk.minutes / 60)}시간 ${pk.minutes % 60}분 (대부분 3D 모델)</span></div>
+        <p class="path" style="margin-top:8px">${esc(pk.path)}</p>` : `<div class="pathbox bad">${esc(pk.msg || '이 폴더에 JPG 사진이 없습니다')}</div>`) : ''}
+    </div></div>
+    <div class="frow"><div><h2>교량 약어</h2><p class="d">균열 번호 맨 앞에 붙습니다. 후천교 = HC → <span class="mono">HC-P2-SB-SW-C001</span></p></div>
+      <div><input type="text" id="bridge" value="${esc(form.bridge)}" maxlength="6" style="width:120px" class="mono" aria-label="교량 약어" oninput="form.bridge=this.value"></div></div>
+    <div class="frow"><div><h2>부재 코드 <span class="meta" style="font-weight:400">선택</span></h2><p class="d">비워 두면 폴더 이름에서 자동으로 정합니다</p></div>
+      <div style="display:flex;flex-direction:column;gap:14px;align-items:flex-start">
+        <input type="text" id="elem" placeholder="예: HC-P2-NB" value="${esc(form.element || '')}" style="width:220px" class="mono" aria-label="부재 코드" oninput="form.element=this.value">
+        <label class="chk"><input type="checkbox" ${form.yaw180 ? 'checked' : ''} onchange="form.yaw180=this.checked">현장 확인 결과 면의 동서남북이 반대</label></div></div>
+    <div class="submit"><button class="btn pri lg" onclick="start()" ${pk?.ok ? '' : 'disabled'}>${svg('play')}분석 시작</button>
+      <span class="meta">끝난 단계는 건너뛰므로 중간에 멈춰도 다시 시작하면 이어서 합니다. 작업은 한 번에 하나씩 순서대로 돕니다.</span></div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------- 화면: 정확도 올리기
+function curTest() {  // current.json 에 시험 결과가 없으면 가장 최근 학습·평가에서 잰 '지금 기본' 값
+  const L = S.learning, cur = L.current || {};
+  if (cur.test) return cur.test;
+  const r = L.last?.results?.[0];
+  return r ? { recall_any:r.recall_any, fpr_any:r.fpr_any, n_yes:r.n_yes, n_no:r.n_no } : null;
+}
+function viewLearn() {
+  const L = S.learning, cur = L.current || {}, t = curTest(), last = L.last;
+  const lf = !!last?.results?.some(r => r.leak_free);  // 누수 뺀 시험 (11/19, retrain/leak_free.py): 같은 균열이 학습에도 있는 시험 타일을 빼고 다시 센 점수
+  const srcs = S.elements.filter(e => e.stages?.detect).map(e => `<option value="${S.runs || 'runs'}\\${e.elem}">${e.elem} (분석 결과)</option>`).join('');
+  const labeled = L.sets.reduce((a, s) => a + s.done, 0), todo = L.sets.reduce((a, s) => a + Math.max(0, s.total - s.done), 0);
+  return `<div class="titlerow"><div><h1>정확도 올리기</h1><p class="sub">${todo ? `판정을 기다리는 후보 <b>${fmt(todo)}</b>개 · ` : ''}전문가가 판정할수록 모델이 좋아집니다. 판정 300개에 약 15분</p></div></div>
+  <div class="panel kpis">
+    <div><span>지금 쓰는 모델</span><b style="font-size:16px;font-weight:500;line-height:1.45;margin-top:6px">${esc(cur.name || cur.model || '–')}</b><em>${esc(cur.since || '')}</em></div>
+    <div><span>재현율 · 진짜를 찾은 비율</span><b>${t ? Math.round(t.recall_any * 100) : '–'}<small>%</small></b><em>${t ? `시험 타일 균열 ${t.n_yes}개` : '학습·평가 후 표시'}</em></div>
+    <div><span>오탐률 · 가짜를 남긴 비율</span><b class="${t ? 'c-review' : ''}">${t ? Math.round(t.fpr_any * 100) : '–'}<small>%</small></b><em>${t ? `시험 타일 아님 ${t.n_no}개` : '–'}</em></div>
+    <div><span>전문가 판정</span><b>${fmt(labeled)}</b><em>학습 ${L.n_rounds}회</em></div>
+  </div>
+  <div class="three">
+    <div class="panel"><h2>검수 묶음 만들기</h2><p>모델이 가장 헷갈리는 후보 위주로 뽑습니다. 사진 폴더를 고르면 탐지(약 20분)부터 합니다.</p>
+      <label class="field">가져올 곳<select id="lsrc"><option value="">— 선택 —</option>${srcs}${form.lfolder ? `<option value="${esc(form.lfolder)}" selected>${esc(form.lfolder.split('\\').pop())} (사진 폴더)</option>` : ''}</select></label>
+      <div class="ctrlrow"><button class="btn" onclick="pickLearn()">${svg('folder')}사진 폴더 고르기</button>
+        <label class="field" style="flex-direction:row;align-items:center;gap:8px;margin-left:auto">후보 수<input type="number" id="ln" value="300" min="50" max="600" step="50" style="width:84px"></label></div>
+      <div><button class="btn pri" onclick="prepare()">${svg('play')}묶음 만들기</button></div></div>
+    <div class="panel"><h2>검수하기</h2><p>빨간 부분이 균열인지 <b>1</b> 균열 · <b>2</b> 아님 · <b>3</b> 모르겠음 키로 판정합니다.</p>
+      ${L.sets.length ? `<div>${L.sets.map(s => `<div class="set"><div><div class="nm">${esc(s.name)}</div><span class="meta">균열 ${s.yes} · 아님 ${s.no}</span></div>
+        <button class="btn ${s.done < s.total ? '' : 'quiet'}" onclick="label('${esc(s.name)}')">${s.done >= s.total ? '다시 보기' : '검수 열기'}</button>
+        <div class="prog"><span class="tr"><i style="width:${s.total ? s.done / s.total * 100 : 0}%"></i></span><span class="num">${s.done} / ${s.total}</span></div></div>`).join('')}</div>`
+        : '<div class="empty" style="padding:22px"><b>아직 검수 묶음이 없습니다</b>왼쪽에서 묶음을 만들면 여기에 나옵니다.</div>'}</div>
+    <div class="panel wide"><div class="toolbar" style="margin:0"><h2>학습·평가</h2><button class="btn pri" style="margin-left:auto" onclick="train()">${svg('up')}학습·평가 시작</button></div>
+      <p>모든 판정으로 다시 학습하고, 학습에 안 쓴 시험 타일로 정확도를 재서 더 나으면 기본 모델을 바꿉니다 (10~20분).</p>
+      ${last ? `<table class="res"><tr><th>조합 · ${esc(last.date)}</th><th class="n">재현율</th><th class="n">오탐률</th><th class="n" title="재현율 − 0.5 × 오탐률 (놓치는 것을 더 무겁게)">점수</th>${lf ? '<th class="n" title="같은 균열이 학습에도 있는 시험 타일을 빼고 다시 센 점수 (기본 모델은 왼쪽 점수로 고름)">누수 뺀 점수</th>' : ''}</tr>
+        ${last.results.map(r => `<tr class="${r.name === last.chosen ? 'pick' : ''}"><td>${esc(r.name)}</td><td class="n">${Math.round(r.recall_any * 100)}%</td><td class="n">${Math.round(r.fpr_any * 100)}%</td>
+          <td class="n">${(r.score ?? (r.recall_any - 0.5 * r.fpr_any)).toFixed(2)}</td>${lf ? `<td class="n">${r.leak_free ? r.leak_free.score.toFixed(2) : '–'}</td>` : ''}</tr>`).join('')}</table>
+        <span class="meta">${last.promoted ? '표시된 줄이 새 기본 모델입니다' : '지금 모델이 그대로 가장 낫습니다'} · 점수 = 재현율 − 0.5 × 오탐률${lf && last.leak ? ` · 누수 뺀 점수 = 같은 균열이 학습에도 있는 시험 타일 ${last.leak.n_leak}장을 빼고 ${last.leak.n_test - last.leak.n_leak}장으로 다시 셈` : ''}</span>` : '<p class="meta">아직 학습·평가 기록이 없습니다</p>'}</div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------- 화면: 작업
+function viewJobs() {
+  const J = S.jobs, TAG = { queued:['대기',''], running:['진행 중','run'], ok:['완료','ok'], failed:['실패','bad'], stopped:['중지',''], cancelled:['취소',''], ended:['끝남','ok'] };
+  const act = J.filter(j => ['running','queued'].includes(j.status)).length;
+  return `<div class="titlerow"><div><h1>작업</h1><p class="sub">${act ? `<b>${act}</b>건 진행·대기 중 · ` : ''}GPU 가 하나라서 작업은 한 번에 하나씩 순서대로 돕니다</p></div></div>
+  ${outsideHTML()}${J.length ? `<div class="jobs">${J.map(j => { const [tl, tc] = TAG[j.status] || [j.status, '']; return `<div class="job">
+    <div class="top"><span class="pill ${tc}">${tl}</span><b>${esc(j.title)}</b>
+      <span class="t">${fmtTime(j.started || j.created)}${j.started ? ' · ' + dur(j.started, j.ended) : ''}</span>
+      ${['running','queued'].includes(j.status) ? `<button class="btn quiet" onclick="stop('${j.id}')">${svg('stop')}중지</button>` : ''}</div>
+    ${(j.progress || []).length ? `<div class="el-prog">${j.progress.map(p => `<div><b>${esc(p.elem)} ${p.done ? '<span class="pill ok">끝</span>' : p.error ? '<span class="pill bad">실패</span>' : p.now ? `<span class="pill run">${STAGE[p.now] || p.now}</span>` : ''}</b>
+      ${stageRow(p.stages)}</div>`).join('')}</div>` : ''}
+    <details ${j.status === 'running' && !(j.progress || []).length ? 'open' : ''}><summary>로그 보기</summary><pre>${esc(j.tail || '(아직 출력 없음)')}</pre></details>
+  </div>`; }).join('')}</div>` : '<div class="empty"><b>작업이 없습니다</b>새 분석이나 학습을 시작하면 여기에 순서대로 쌓입니다.</div>'}`;
+}
+
+// ---------------------------------------------------------------- 동작
+const BRIDGE = { HC:'후천교' };  // 교량 약어 → 이름 (표제란)
+const PAGE = { home:'분석 결과', new:'새 분석', learn:'정확도 올리기', jobs:'작업' };
+function navHTML() {
+  const act = running().length;
+  return [['home','분석 결과','home'],['new','새 분석','plus'],['learn','정확도 올리기','up'],['jobs','작업','list']].map(([k, l, ic]) =>
+    `<button class="${page === k || (k === 'home' && page === 'detail') ? 'on' : ''}" onclick="go('${k}')" ${page === k ? 'aria-current="page"' : ''}>${svg(ic)}<span>${l}</span>${k === 'jobs' && act ? `<span class="count" title="진행·대기 작업">${act}</span>` : ''}</button>`).join('');
+}
+function topHTML() {
+  $('crumb').innerHTML = page === 'detail'
+    ? `<button onclick="go('home')">분석 결과</button><span class="sep">/</span><b class="mono">${esc(detail)}</b>`
+    : `<b>${PAGE[page] || ''}</b>`;
+  const r = running().find(j => j.status === 'running');
+  // 결과 폴더 고르기 (11/18): 전체 사진 결과(runs_full) ↔ 예전 일부 사진 결과(runs) - 서버가 app/settings.json 에 기억
+  // 고르기 칸은 내용이 바뀔 때만 다시 그림 - 2.5초마다 새로 그리면 열어 둔 목록이 닫힘
+  const roots = S.runs_roots || [];
+  if (!$('rootsbox')) $('topr').innerHTML = '<span id="rootsbox"></span><span id="toprest" style="display:contents"></span>';
+  const box = $('rootsbox'), sig = JSON.stringify([roots, S.runs]);
+  if (box.dataset.sig !== sig && !box.contains(document.activeElement)) {
+    box.dataset.sig = sig;
+    box.innerHTML = roots.length > 1 ? `<label class="roots" title="어느 분석 결과를 볼지 (새 분석도 이 폴더에 쌓임)">결과
+      <select onchange="setRuns(this.value)">${roots.map(r => `<option value="${r.key}" ${r.key === S.runs ? 'selected' : ''}>${esc(r.label)} (${r.n})</option>`).join('')}</select></label>` : '';
+  }
+  $('toprest').innerHTML = (r && page !== 'jobs' ? `<button class="busy" onclick="go('jobs')"><i></i>${esc(r.title)}</button>` : '')
+    + `<span class="live" title="2.5초마다 새로 읽음"><span class="dot ${online ? '' : 'off'}"></span><span>${online ? `${clock(S.now)} 갱신` : '서버 연결 끊김'}</span></span>`;
+}
+async function setRuns(key) {
+  document.activeElement?.blur();  // 고르기 칸이 다음 갱신 때 새 선택으로 다시 그려지게
+  await api('/api/runs', { runs:key });
+  CRK = {}; CRK_GEN++;  // 같은 부재 이름이 두 폴더에 다 있으므로 앞 폴더의 균열 목록을 버림
+  toast((S.runs_roots || []).find(r => r.key === key)?.label + ' 을 봅니다');
+  if (page === 'detail') { page = 'home'; detail = null; }
+  await refresh();
+}
+function render(force) {
+  if (!S) return;
+  $('nav').innerHTML = navHTML();
+  topHTML();
+  const cur = S.learning.current || {}, t = curTest();
+  $('model').innerHTML = `지금 모델<b class="n">${esc(cur.name || '–')}</b>${t ? `<div class="m"><span>재현율<b>${Math.round(t.recall_any * 100)}%</b></span><span>오탐률<b>${Math.round(t.fpr_any * 100)}%</b></span></div>` : ''}`;
+  if (page === 'new' && !force) return;                    // 입력 중인 칸이 지워지지 않게
+  if (page === 'detail' && tab === 'viewer' && !force) return; // 3D 뷰어가 다시 로드되지 않게
+  if (page === 'detail' && tab === 'crit' && !force) return;   // 기준 입력 칸이 지워지지 않게
+  const key = page + detail + tab + shotFilter + JSON.stringify(page === 'jobs' ? S.jobs : page === 'learn' ? [S.learning, S.elements.map(e => e.elem)] : S.elements.map(e => [e.elem, e.mtime, e.stages, e.needs?.length])) + JSON.stringify(running().map(j => j.progress)) + JSON.stringify(S.outside);
+  if (!force && key === lastKey) return;
+  lastKey = key;
+  const y = document.querySelector('main').scrollTop;
+  $('view').innerHTML = { home:viewHome, detail:viewDetail, new:viewNew, learn:viewLearn, jobs:viewJobs }[page]();
+  if (!force) document.querySelector('main').scrollTop = y;
+}
+function go(p) { page = p; document.body.classList.remove('navopen'); render(true); document.querySelector('main').scrollTop = 0; }
+function openEl(elem) { detail = elem; tab = 'over'; page = 'detail'; render(true); document.querySelector('main').scrollTop = 0; }
+async function openFile(elem, name) { await api('/api/open', { elem, path:name }); toast('여는 중…'); }
+async function pick() { toast('폴더 선택 창이 열립니다 (작업 표시줄 확인)'); const r = await api('/api/pick-folder', {}); if (!r.path) return; form.folder = r.path; form.peek = await api('/api/peek?path=' + encodeURIComponent(r.path)); render(true); }
+async function start() {
+  const j = await api('/api/run', { folder:form.peek.path, bridge:form.bridge, element:form.element, yaw180:form.yaw180 });
+  toast('분석을 작업 목록에 넣었습니다'); form = { bridge:form.bridge }; await refresh(); go('jobs');
+}
+async function rerun(elem) {
+  const e = S.elements.find(x => x.elem === elem);
+  await api('/api/run', { folder:e.photo_folder, bridge:elem.split('-')[0], element:elem, redo:$('redo').value });
+  toast('다시 실행을 작업 목록에 넣었습니다'); await refresh(); go('jobs');
+}
+async function pickLearn() { const r = await api('/api/pick-folder', {}); if (r.path) { form.lfolder = r.path; render(true); } }
+async function prepare() {
+  const src = $('lsrc').value; if (!src) return toast('결과나 사진 폴더를 고르세요');
+  await api('/api/learn', { cmd:'prepare', source:src, n:$('ln').value, bridge:'HC' });
+  toast('검수 묶음 만들기를 작업 목록에 넣었습니다'); await refresh(); go('jobs');
+}
+async function label(set) { await api('/api/learn', { cmd:'label', set }); toast('검수 화면을 엽니다 (새 브라우저 탭)'); }
+async function train() { await api('/api/learn', { cmd:'train' }); toast('학습·평가를 작업 목록에 넣었습니다'); await refresh(); go('jobs'); }
+async function stop(id) { if (!confirm('이 작업을 멈출까요? (끝난 단계는 남아서 나중에 이어서 할 수 있습니다)')) return; await api('/api/stop', { id }); await refresh(); }
+let firstDraw = true;  // 첫 화면은 무조건 그림 (3D 뷰어 탭은 평소엔 다시 그리지 않으므로)
+async function refresh() {
+  try { S = await api('/api/state'); online = true; render(firstDraw); firstDraw = false; }
+  catch (e) { online = false; if (S) topHTML(); $('model').innerHTML = '<span class="err">서버와 연결이 끊겼습니다.<br>균열분석_관리화면.bat 을 다시 실행하세요.</span>'; }
+}
+{ // 주소로 바로 열기: http://localhost:8770/#el=HC-P2-SB&tab=viewer  (tab: over / crit / elev / shots / viewer / needs)
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('el')) { detail = h.get('el'); page = 'detail'; tab = h.get('tab') || 'over'; }
+  else if (h.get('page')) page = h.get('page');
+}
+refresh(); setInterval(refresh, 2500);
+</script>
+</body>
+</html>
